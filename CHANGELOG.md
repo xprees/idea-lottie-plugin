@@ -12,6 +12,12 @@
   missing (dark mode, brand variants)
 - MCP tool `lottie_optimize`: optimizes a file as a copy or in place, with the size saved per step
 
+### Fixed
+
+- Valid Lottie files no longer get schema warnings in the JSON editor ("Value should be one of: 3" on layer types, missing
+  `s`, `x`, `y` on positions, "Validates to more than one variant"): the bundled schema is rewritten into an equivalent form the
+  IDE's validator handles
+
 ## [2026.3.11] - 2026-11-19
 
 ### Added

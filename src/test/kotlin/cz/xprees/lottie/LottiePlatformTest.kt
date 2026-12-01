@@ -89,6 +89,30 @@ class LottiePlatformTest : BasePlatformTestCase() {
             .contains("\"thirty\"")
     }
 
+    private fun schemaProblems(text: String, name: String = "anim.json"): List<String> {
+        myFixture.enableInspections(com.jetbrains.jsonSchema.impl.inspections.JsonSchemaComplianceInspection::class.java)
+        lottieFile(name, text)
+        return myFixture.doHighlighting().filter { it.severity.myVal >= com.intellij.lang.annotation.HighlightSeverity.WEAK_WARNING.myVal }
+            .map { "${myFixture.editor.document.getLineNumber(it.startOffset) + 1}: ${it.description}" }
+    }
+
+    fun `test valid animations have no schema problems`() {
+        // the IDE's validator used to report "Value should be one of: 3" on layer types, missing 's', 'x', 'y' on positions and
+        // "Validates to more than one variant" on assets and 0/1 flags of valid files (the bundled schema is rewritten for it)
+        assertThat(schemaProblems(sample)).isEmpty()
+        assertThat(schemaProblems(TestData.text("toggle-switch.json"), "toggle.json")).isEmpty()
+        assertThat(schemaProblems(TestData.text("assets-first.json"), "assets.json")).isEmpty()
+        // layer types the specification doesn't define are allowed
+        assertThat(schemaProblems(sample.replaceFirst("\"ty\": 4", "\"ty\": 99"), "unknown.json")).isEmpty()
+    }
+
+    fun `test the schema still reports invalid layers`() {
+        val toggle = TestData.text("toggle-switch.json")
+        assertThat(schemaProblems(toggle.replaceFirst("\"shapes\": [", "\"shapes\": 5, \"x-shapes\": ["), "bad-shapes.json"))
+            .anySatisfy { assertThat(it).contains("Incompatible types") }
+        assertThat(schemaProblems(toggle.replace(Regex("\"ao\": 0"), "\"ao\": 2"), "bad-flag.json")).isNotEmpty
+    }
+
     fun `test path navigation`() {
         val file = lottieFile()
         val fill = LottiePsi.findByPath(file, listOf("layers", 0, "shapes", 0, "it", 2, "c", "k"))!!

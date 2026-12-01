@@ -161,10 +161,148 @@ val fetchLottieSchema = tasks.register<FetchNpmPackage>("fetchLottieSchema") {
     tempDir = layout.buildDirectory.dir("tmp/npm")
 }
 
+/**
+ * Rewrites the fetched Lottie schema into an equivalent form the IDE's JSON Schema validator evaluates correctly. It ignores
+ * validation keywords next to a `$ref` and, when a `oneOf` branch fails deep inside, reports another branch's constant (valid
+ * files got "Value should be one of: 3" on layer types and "Missing required properties 's', 'x', 'y'" on positions):
+ *  - a `$ref` with validation siblings becomes `allOf: [{$ref}, {siblings}]`;
+ *  - a `oneOf` whose branches are told apart by a constant `ty` (layers, shapes, assets) becomes an `if`/`then` chain on `ty`,
+ *    so only the branch for the object's type is checked (types without a constant, like unknown layers, are the final `else`);
+ *  - a `oneOf` of two types where one requires a property the other doesn't have (assets: precompositions have `layers`)
+ *    becomes an `if` on that property;
+ *  - a `oneOf` of constants (the enumerations) becomes an `enum` of them.
+ */
+@CacheableTask
+abstract class PatchLottieSchema : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val schema: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val license: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun patch() {
+        @Suppress("UNCHECKED_CAST")
+        val root = groovy.json.JsonSlurper().parse(schema.get().asFile) as MutableMap<String, Any?>
+        val patched = rewrite(root, root)
+        val out = outputDir.get().dir("schemas").asFile.apply { mkdirs() }
+        File(out, "lottie.schema.json").writeText(groovy.json.JsonOutput.toJson(patched))
+        license.get().asFile.copyTo(File(out, "LICENSE"), overwrite = true)
+    }
+
+    private val annotations = setOf("\$ref", "title", "description", "\$comment", "default", "examples", "deprecated")
+
+    @Suppress("UNCHECKED_CAST")
+    private fun rewrite(node: Any?, root: Map<String, Any?>): Any? = when (node) {
+        is Map<*, *> -> {
+            var m = LinkedHashMap((node as Map<String, Any?>).mapValues { (_, v) -> rewrite(v, root) })
+            val ref = m["\$ref"]
+            val siblings = m.keys.filter { it !in annotations && !it.startsWith("\$") }
+            if (ref is String && siblings.isNotEmpty() && "\$defs" !in m) {
+                val rest = LinkedHashMap<String, Any?>().apply { siblings.forEach { put(it, m[it]) } }
+                m = LinkedHashMap(m.filterKeys { it !in siblings && it != "\$ref" })
+                m["allOf"] = listOf(mapOf("\$ref" to ref), rest)
+            }
+            val oneOf = m["oneOf"] as? List<Any?>
+            if (oneOf != null) (discriminated(oneOf, root) ?: byRequired(oneOf, root))?.let { m.remove("oneOf"); m.putAll(it) }
+            // a oneOf of constants is an enum (the validator counts a matching constant in more than one branch)
+            val consts = oneOf?.map { (it as? Map<String, Any?>)?.takeIf { b -> "const" in b && b.keys.all { k -> k == "const" || k in annotations } }?.get("const") }
+            if (consts != null && consts.isNotEmpty() && consts.all { it != null } && consts.toSet().size == consts.size) {
+                m.remove("oneOf")
+                m["enum"] = consts
+            }
+            m
+        }
+        is List<*> -> node.map { rewrite(it, root) }
+        else -> node
+    }
+
+    /** The `if`/`then` chain for [branches] when each is a `$ref` whose type has a constant `ty` (one may have none). */
+    @Suppress("UNCHECKED_CAST")
+    private fun discriminated(branches: List<Any?>, root: Map<String, Any?>): Map<String, Any?>? {
+        val keyed = ArrayList<Pair<Any, String>>()
+        var fallback: String? = null
+        for (branch in branches) {
+            val ref = (branch as? Map<String, Any?>)?.get("\$ref") as? String ?: return null
+            val const = typeConst(resolve(ref, root), root, 0)
+            if (const != null) keyed += const to ref else if (fallback == null) fallback = ref else return null
+        }
+        if (keyed.size < 2 || keyed.map { it.first }.toSet().size != keyed.size) return null
+        var chain: Map<String, Any?> = if (fallback != null) mapOf("\$ref" to fallback) else mapOf("oneOf" to branches)
+        for ((const, ref) in keyed.asReversed()) {
+            chain = mapOf(
+                "if" to mapOf("properties" to mapOf("ty" to mapOf("const" to const)), "required" to listOf("ty")),
+                "then" to mapOf("\$ref" to ref),
+                "else" to chain,
+            )
+        }
+        return chain
+    }
+
+    /**
+     * For two `$ref` branches where one requires a property the other doesn't declare (precompositions require `layers`,
+     * images have none): an `if` on that property instead of the `oneOf`.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun byRequired(branches: List<Any?>, root: Map<String, Any?>): Map<String, Any?>? {
+        if (branches.size != 2) return null
+        val refs = branches.map { (it as? Map<String, Any?>)?.get("\$ref") as? String ?: return null }
+        val nodes = refs.map { resolve(it, root) ?: return null }
+        for (i in 0..1) {
+            val key = keys(nodes[i], root, "required", 0).firstOrNull { it !in keys(nodes[1 - i], root, "properties", 0) } ?: continue
+            return mapOf("if" to mapOf("required" to listOf(key)), "then" to mapOf("\$ref" to refs[i]), "else" to mapOf("\$ref" to refs[1 - i]))
+        }
+        return null
+    }
+
+    /** The `required` names or `properties` keys of [node] and the parts of its `allOf` (following `$ref`s), not in conditionals. */
+    @Suppress("UNCHECKED_CAST")
+    private fun keys(node: Map<String, Any?>?, root: Map<String, Any?>, kind: String, depth: Int): Set<String> {
+        if (node == null || depth > 6) return emptySet()
+        val own = when (kind) {
+            "required" -> (node["required"] as? List<Any?>).orEmpty().filterIsInstance<String>()
+            else -> (node["properties"] as? Map<String, Any?>)?.keys.orEmpty()
+        }
+        val nested = (listOfNotNull((node["\$ref"] as? String)?.let { resolve(it, root) }) + (node["allOf"] as? List<Any?>).orEmpty().filterIsInstance<Map<String, Any?>>())
+            .flatMap { keys(it, root, kind, depth + 1) }
+        return (own + nested).toSet()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun resolve(ref: String, root: Map<String, Any?>): Map<String, Any?>? =
+        ref.removePrefix("#/").split('/').fold(root as Any?) { node, key -> (node as? Map<String, Any?>)?.get(key) } as? Map<String, Any?>
+
+    /** The constant of `ty` in [node] or the parts of its `allOf` (following `$ref`s a few levels deep). */
+    @Suppress("UNCHECKED_CAST")
+    private fun typeConst(node: Map<String, Any?>?, root: Map<String, Any?>, depth: Int): Any? {
+        if (node == null || depth > 4) return null
+        ((node["properties"] as? Map<String, Any?>)?.get("ty") as? Map<String, Any?>)?.get("const")?.let { return it }
+        (node["\$ref"] as? String)?.let { ref -> typeConst(resolve(ref, root), root, depth + 1)?.let { return it } }
+        for (part in node["allOf"] as? List<Any?> ?: emptyList()) {
+            val p = part as? Map<String, Any?> ?: continue
+            typeConst(p, root, depth + 1)?.let { return it }
+        }
+        return null
+    }
+}
+
+val patchLottieSchema = tasks.register<PatchLottieSchema>("patchLottieSchema") {
+    group = "build setup"
+    description = "Rewrites the Lottie schema into an equivalent form the IDE's JSON Schema validator evaluates correctly."
+    schema = fetchLottieSchema.flatMap { it.outputDir.file("schemas/lottie.schema.json") }
+    license = fetchLottieSchema.flatMap { it.outputDir.file("schemas/LICENSE") }
+    outputDir = layout.buildDirectory.dir("generated/lottie-schema")
+}
+
 sourceSets {
     main {
         resources.srcDir(fetchDotLottieWeb)
-        resources.srcDir(fetchLottieSchema)
+        resources.srcDir(patchLottieSchema)
     }
 }
 
