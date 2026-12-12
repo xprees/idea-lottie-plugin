@@ -20,6 +20,8 @@
     <resource-bundle>messages.LottieBundle</resource-bundle>
 
     <extensions defaultExtensionNs="com.intellij">
+        <!-- .lottie diffs (VCS, local history, Compare Files) as text: manifest, animations, state machines, themes -->
+        <diff.DiffTool implementation="cz.xprees.lottie.diff.DotLottieDiffTool" order="first"/>
         <!-- .lottie: dotLottie archives, opened in the preview only -->
         <fileType name="dotLottie" implementationClass="cz.xprees.lottie.lang.DotLottieFileType" fieldName="INSTANCE"
                   extensions="lottie"/>
