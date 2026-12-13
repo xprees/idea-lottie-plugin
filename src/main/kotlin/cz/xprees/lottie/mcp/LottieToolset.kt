@@ -132,6 +132,102 @@ class LottieToolset : McpToolset {
         @McpDescription(STATE_MACHINE) stateMachine: String? = null,
     ): String = write(path, "Deleting input '$name' from $path") { deleteInput(it, name, stateMachine) }
 
+    @McpTool(name = "dotlottie_create_state_machine", title = "Create state machine")
+    @McpDescription(
+        """Creates a state machine in a dotLottie 2.0 file: s/<id>.json with one PlaybackState as the initial state, listed in the
+        manifest. Build it up with dotlottie_set_state, dotlottie_add_transition, dotlottie_add_input and dotlottie_add_interaction.
+        One undoable change. Returns the state machine's states, interactions, inputs and problems.""",
+    )
+    @McpToolHints(destructiveHint = McpToolHintValue.TRUE, idempotentHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    suspend fun dotlottie_create_state_machine(
+        @McpDescription(PATH) path: String,
+        @McpDescription("Id of the new state machine (letters, digits, '-' and '_')") id: String,
+        @McpDescription("Name of the initial state (default idle)") state: String = "idle",
+        @McpDescription("Animation the initial state plays (default: the initial animation)") animation: String? = null,
+    ): String = write(path, "Creating state machine '$id' in $path") { createStateMachine(it, id, state, animation) }
+
+    @McpTool(name = "dotlottie_set_state", title = "Add or replace state")
+    @McpDescription(
+        """Adds a state to a state machine of a .lottie file, or replaces the state of the same name (its transitions are kept unless
+        the new state has 'transitions'). The state is a JSON object as in the dotLottie spec, for example
+        {"name":"hover","type":"PlaybackState","animation":"button","segment":"hover","loop":false,"autoplay":true,"speed":1,
+        "entryActions":[]} or {"name":"global","type":"GlobalState"}. One undoable change; returns the states and any problems.""",
+    )
+    @McpToolHints(destructiveHint = McpToolHintValue.TRUE, idempotentHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    suspend fun dotlottie_set_state(
+        @McpDescription(PATH) path: String,
+        @McpDescription("The state as a JSON object (name and type required)") state: String,
+        @McpDescription(STATE_MACHINE) stateMachine: String? = null,
+    ): String = write(path, "Setting a state in $path") { setState(it, state, stateMachine) }
+
+    @McpTool(name = "dotlottie_remove_state", title = "Remove state")
+    @McpDescription("Removes a state from a state machine of a .lottie file, with the transitions and interactions that lead to it. One undoable change.")
+    @McpToolHints(destructiveHint = McpToolHintValue.TRUE, idempotentHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    suspend fun dotlottie_remove_state(
+        @McpDescription(PATH) path: String,
+        @McpDescription("Name of the state") name: String,
+        @McpDescription(STATE_MACHINE) stateMachine: String? = null,
+    ): String = write(path, "Removing state '$name' from $path") { removeState(it, name, stateMachine) }
+
+    @McpTool(name = "dotlottie_set_initial_state", title = "Set initial state")
+    @McpDescription("Sets the state a state machine of a .lottie file starts in. One undoable change.")
+    @McpToolHints(destructiveHint = McpToolHintValue.TRUE, idempotentHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    suspend fun dotlottie_set_initial_state(
+        @McpDescription(PATH) path: String,
+        @McpDescription("Name of the state") name: String,
+        @McpDescription(STATE_MACHINE) stateMachine: String? = null,
+    ): String = write(path, "Setting the initial state of $path") { setInitialState(it, name, stateMachine) }
+
+    @McpTool(name = "dotlottie_add_transition", title = "Add transition")
+    @McpDescription(
+        """Adds a transition between two states of a state machine of a .lottie file, taken when all its guards hold. Guards are a
+        JSON array as in the dotLottie spec, for example [{"type":"Boolean","inputName":"hovered","conditionType":"Equal","compareTo":true}]
+        or [{"type":"Event","inputName":"click"}] (Numeric guards compare with Equal, NotEqual, GreaterThan, GreaterThanOrEqual,
+        LessThan, LessThanOrEqual; compareTo may name another input with a leading dollar sign). One undoable change; returns the states and any problems.""",
+    )
+    @McpToolHints(destructiveHint = McpToolHintValue.TRUE, idempotentHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    suspend fun dotlottie_add_transition(
+        @McpDescription(PATH) path: String,
+        @McpDescription("State the transition leaves") from: String,
+        @McpDescription("State it goes to") to: String,
+        @McpDescription("Guards as a JSON array (default: none, taken at once)") guards: String? = null,
+        @McpDescription("Transition (default) or Tweened") type: String = "Transition",
+        @McpDescription(STATE_MACHINE) stateMachine: String? = null,
+    ): String = write(path, "Adding a transition in $path") { addTransition(it, from, to, guards, type, stateMachine) }
+
+    @McpTool(name = "dotlottie_remove_transition", title = "Remove transition")
+    @McpDescription("Removes a transition of a state of a state machine of a .lottie file, by its index in the state's transitions (as returned by the other tools). One undoable change.")
+    @McpToolHints(destructiveHint = McpToolHintValue.TRUE, idempotentHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    suspend fun dotlottie_remove_transition(
+        @McpDescription(PATH) path: String,
+        @McpDescription("State the transition leaves") from: String,
+        @McpDescription("Index of the transition in that state, from 0") index: Int,
+        @McpDescription(STATE_MACHINE) stateMachine: String? = null,
+    ): String = write(path, "Removing a transition in $path") { removeTransition(it, from, index, stateMachine) }
+
+    @McpTool(name = "dotlottie_add_interaction", title = "Add interaction")
+    @McpDescription(
+        """Adds an interaction to a state machine of a .lottie file: an event of the player (PointerDown, PointerUp, PointerEnter,
+        PointerExit, PointerMove, Click, OnComplete, OnLoopComplete) and the actions it runs, as a JSON object, for example
+        {"type":"PointerEnter","layerName":"button","actions":[{"type":"SetBoolean","inputName":"hovered","value":true}]} or
+        {"type":"Click","actions":[{"type":"Fire","inputName":"click"}]} (OnComplete takes a "stateName"). One undoable change.""",
+    )
+    @McpToolHints(destructiveHint = McpToolHintValue.TRUE, idempotentHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    suspend fun dotlottie_add_interaction(
+        @McpDescription(PATH) path: String,
+        @McpDescription("The interaction as a JSON object (type and actions required)") interaction: String,
+        @McpDescription(STATE_MACHINE) stateMachine: String? = null,
+    ): String = write(path, "Adding an interaction in $path") { addInteraction(it, interaction, stateMachine) }
+
+    @McpTool(name = "dotlottie_remove_interaction", title = "Remove interaction")
+    @McpDescription("Removes an interaction of a state machine of a .lottie file by its index (as returned by the other tools). One undoable change.")
+    @McpToolHints(destructiveHint = McpToolHintValue.TRUE, idempotentHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    suspend fun dotlottie_remove_interaction(
+        @McpDescription(PATH) path: String,
+        @McpDescription("Index of the interaction, from 0") index: Int,
+        @McpDescription(STATE_MACHINE) stateMachine: String? = null,
+    ): String = write(path, "Removing an interaction in $path") { removeInteraction(it, index, stateMachine) }
+
     @McpTool(name = "dotlottie_convert_to_v2", title = "Convert to dotLottie 2.0")
     @McpDescription(
         """Converts a dotLottie 1.0 file to dotLottie 2.0 in place (2.0 folders and manifest), and lists the 1.0 settings 2.0 can't
