@@ -10,6 +10,8 @@
   machine; *Open as Diagram* shows it with the IDE's Diagrams where installed
 - *Export Animation…* in the preview toolbar: a frame as PNG, or the animation or a marker's segment as GIF or WebM, with
   size, frame rate, background and the selected theme; WebM is encoded frame by frame (WebCodecs), so no frame is dropped
+- MCP tools to write state machines: create one, add, replace and remove states, transitions and interactions, set the initial
+  state; each is one undoable change and returns the machine with any broken references
 - MCP tool `lottie_export`: the same GIF and WebM export for agents
 - A *Themes* tab for dotLottie 2.0 files: show, add, duplicate, rename and delete themes, and change or remove their rules
   (keyframed colors keep their animation), each as one undoable change
