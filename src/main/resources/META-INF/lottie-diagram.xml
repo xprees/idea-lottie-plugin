@@ -1,0 +1,10 @@
+<!-- Loaded only where the IDE has Diagrams (IntelliJ IDEA Ultimate and other commercial IDEs): state machines as diagrams. -->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <diagram.Provider implementation="cz.xprees.lottie.diagram.StateMachineDiagramProvider"/>
+    </extensions>
+    <actions>
+        <action id="Lottie.StateMachine.ShowDiagram" class="cz.xprees.lottie.diagram.ShowStateMachineDiagramAction"
+                text="Open as Diagram" description="Show the state machine with the IDE's Diagrams" icon="AllIcons.FileTypes.Diagram"/>
+    </actions>
+</idea-plugin>

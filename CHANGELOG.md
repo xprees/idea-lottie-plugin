@@ -4,6 +4,8 @@
 
 ### Added
 
+- A *Graph* view in the State machine tab: states, transitions with their guards and the global state, following the running
+  machine; *Open as Diagram* shows it with the IDE's Diagrams where installed
 - *Export Animation…* in the preview toolbar: a frame as PNG, or the animation or a marker's segment as GIF or WebM, with
   size, frame rate, background and the selected theme; WebM is encoded frame by frame (WebCodecs), so no frame is dropped
 - MCP tool `lottie_export`: the same GIF and WebM export for agents

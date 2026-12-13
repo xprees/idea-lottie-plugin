@@ -1263,6 +1263,8 @@ class LottiePreviewPanel(
             updateToolbars()
         }
 
+        override fun target() = shownStateMachineId?.let { cz.xprees.lottie.statemachine.StateMachineTarget(file, it) }
+
         override fun editJson() {
             val id = shownStateMachineId ?: return
             StateMachineDocuments.getInstance(project).open(file, id)
