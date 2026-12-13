@@ -331,6 +331,7 @@ class LottiePreviewPanel(
             }
         })
     }
+    private val slotsPanel by lazy { cz.xprees.lottie.slots.SlotsPanel(::editSlot) }
     private val codePanel = CodeSnippetsPanel(project, this)
     /** The shown state machine as its file defines it, and the values of the running one (for the Code tab). */
     private var shownMachine: StateMachine? = null
@@ -560,6 +561,7 @@ class LottiePreviewPanel(
         )
         updateStateMachineTab()
         updateThemesTab()
+        updateSlotsTab()
         updateCode()
         updateToolbars()
         updateLabels()
@@ -1134,6 +1136,82 @@ class LottiePreviewPanel(
             sideTabs.insertTab(LottieBundle.message("themes.tab"), null, themesPanel, null, sideTabs.indexOfComponent(codePanel).coerceAtLeast(0))
         }
         themesPanel.show(archive, themeId, file.isWritable)
+    }
+
+    /** The animation shown as its file has it (no theme applied): the document, or the animation's JSON in the archive. */
+    private fun rawAnimation(): Any? {
+        val text = document?.text ?: archive?.let { a -> (animationId ?: a.defaultAnimationId)?.let(a::animationText) } ?: return null
+        return cz.xprees.lottie.json.MiniJson.parseOrNull(text)
+    }
+
+    /** The *Slots* tab, shown when the animation has slots (before *Code*). */
+    private fun updateSlotsTab() {
+        val slots = if (info?.slotIds.isNullOrEmpty()) emptyList() else cz.xprees.lottie.slots.LottieSlots.list(rawAnimation())
+        val index = sideTabs.indexOfComponent(slotsPanel)
+        if (slots.isEmpty()) {
+            if (index >= 0) sideTabs.removeTabAt(index)
+            return
+        }
+        if (index < 0) sideTabs.insertTab(LottieBundle.message("slots.tab"), null, slotsPanel, null, sideTabs.indexOfComponent(codePanel).coerceAtLeast(0))
+        slotsPanel.show(slots, document?.isWritable ?: file.isWritable)
+    }
+
+    private fun editSlot(slot: cz.xprees.lottie.slots.Slot) {
+        val root = rawAnimation() ?: return
+        val command = LottieBundle.message("slots.command", slot.id)
+        val title = LottieBundle.message("slots.edit.title", slot.id)
+        val slots = cz.xprees.lottie.slots.LottieSlots
+        val edits = try {
+            when (slot.kind) {
+                cz.xprees.lottie.slots.SlotKind.COLOR -> {
+                    val dialog = cz.xprees.lottie.themes.ThemeColorDialog(this, slot.id, slot.color)
+                    if (!dialog.showAndGet()) return
+                    slots.setColor(root, slot.id, dialog.color)
+                }
+                cz.xprees.lottie.slots.SlotKind.SCALAR -> {
+                    val text = com.intellij.openapi.ui.Messages.showInputDialog(this, LottieBundle.message("slots.edit.number"), title, null, slot.summary,
+                        object : com.intellij.openapi.ui.InputValidator {
+                            override fun checkInput(s: String) = s.trim().toDoubleOrNull() != null
+                            override fun canClose(s: String) = checkInput(s)
+                        }) ?: return
+                    slots.setScalar(root, slot.id, text.trim().toDouble())
+                }
+                cz.xprees.lottie.slots.SlotKind.VECTOR -> {
+                    val size = (slot.value as? List<*>)?.size ?: return
+                    fun parse(s: String) = s.split(',', ' ').filter { it.isNotBlank() }.map { it.trim().toDoubleOrNull() }
+                    val text = com.intellij.openapi.ui.Messages.showInputDialog(this, LottieBundle.message("slots.edit.vector", size), title, null, slot.summary,
+                        object : com.intellij.openapi.ui.InputValidator {
+                            override fun checkInput(s: String) = parse(s).let { v -> v.size == size && v.all { it != null } }
+                            override fun canClose(s: String) = checkInput(s)
+                        }) ?: return
+                    slots.setVector(root, slot.id, parse(text).map { it!! })
+                }
+                cz.xprees.lottie.slots.SlotKind.TEXT -> {
+                    val text = com.intellij.openapi.ui.Messages.showMultilineInputDialog(project, LottieBundle.message("slots.edit.text"), title,
+                        slot.value as? String ?: "", null, null) ?: return
+                    // Lottie text breaks lines with \r
+                    slots.setText(root, slot.id, text.replace("\r\n", "\r").replace('\n', '\r'))
+                }
+                cz.xprees.lottie.slots.SlotKind.IMAGE -> {
+                    val descriptor = com.intellij.openapi.fileChooser.FileChooserDescriptorFactory.createSingleFileDescriptor()
+                        .withFileFilter { it.extension?.lowercase() in setOf("png", "jpg", "jpeg") }
+                        .withTitle(title)
+                    val chosen = com.intellij.openapi.fileChooser.FileChooser.chooseFile(descriptor, project, null) ?: return
+                    val bytes = chosen.contentsToByteArray()
+                    val image = javax.imageio.ImageIO.read(java.io.ByteArrayInputStream(bytes))
+                        ?: throw IllegalArgumentException(LottieBundle.message("slots.edit.image.unreadable", chosen.name))
+                    val mime = if (chosen.extension.equals("png", ignoreCase = true)) "image/png" else "image/jpeg"
+                    slots.setImage(root, slot.id, bytes, mime, image.width, image.height)
+                }
+                else -> return
+            }
+        } catch (e: IllegalArgumentException) {
+            com.intellij.openapi.ui.Messages.showErrorDialog(this, e.message ?: e.toString(), title)
+            return
+        }
+        val document = document
+        if (document != null) cz.xprees.lottie.slots.SlotWriter.toDocument(project, document, edits, command)
+        else cz.xprees.lottie.slots.SlotWriter.toDotLottie(project, file, animationId ?: archive?.defaultAnimationId ?: return, edits, command)
     }
 
     /** Shows theme [id] (null: none) in the preview, as the toolbar's theme picker does. */

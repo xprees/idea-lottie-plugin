@@ -4,6 +4,8 @@
 
 ### Added
 
+- A *Slots* tab: the slots of the animation with their default values; change colors, numbers, vectors and text, or embed
+  another image, each as one undoable change
 - A *Graph* view in the State machine tab: states, transitions with their guards and the global state, following the running
   machine; *Open as Diagram* shows it with the IDE's Diagrams where installed
 - *Export Animation…* in the preview toolbar: a frame as PNG, or the animation or a marker's segment as GIF or WebM, with
