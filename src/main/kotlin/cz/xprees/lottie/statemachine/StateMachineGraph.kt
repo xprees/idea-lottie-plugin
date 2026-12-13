@@ -161,7 +161,7 @@ class StateMachineGraphComponent : JComponent() {
             if (boxes.isEmpty()) {
                 g.color = UIUtil.getContextHelpForeground()
                 g.font = StartupUiUtil.labelFont
-                g.drawString("No states", margin, margin + g.fontMetrics.ascent)
+                g.drawString(cz.xprees.lottie.LottieBundle.message("sm.graph.empty"), margin, margin + g.fontMetrics.ascent)
                 return
             }
             val small = StartupUiUtil.labelFont.deriveFont(StartupUiUtil.labelFont.size2D - 1f)
