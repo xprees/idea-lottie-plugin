@@ -316,6 +316,22 @@ class LottiePreviewPanel(
     /** The side panel: for `.lottie` files the details, the state machine when the file has one, and the code; for JSON the code. */
     private val sideTabs = JBTabbedPane()
     private val stateMachinePanel by lazy { StateMachinePanel(stateMachineCallbacks) }
+    private val themesPanel by lazy {
+        cz.xprees.lottie.themes.ThemesPanel(object : cz.xprees.lottie.themes.ThemesPanel.Callbacks {
+            override fun showTheme(id: String?) = selectTheme(id)
+            override fun edit(command: String, edit: (DotLottieArchive) -> Map<String, ByteArray?>) {
+                val current = runCatching { DotLottieArchive.read(file.contentsToByteArray()) }.getOrNull() ?: return
+                val changes = try {
+                    edit(current)
+                } catch (e: IllegalArgumentException) {
+                    com.intellij.openapi.ui.Messages.showErrorDialog(this@LottiePreviewPanel, e.message ?: e.toString(), command)
+                    return
+                }
+                cz.xprees.lottie.dotlottie.DotLottieFiles.replaceEntries(project, file, changes, command)
+            }
+        })
+    }
+    private val slotsPanel by lazy { cz.xprees.lottie.slots.SlotsPanel(::editSlot) }
     private val codePanel = CodeSnippetsPanel(project, this)
     /** The shown state machine as its file defines it, and the values of the running one (for the Code tab). */
     private var shownMachine: StateMachine? = null
@@ -544,6 +560,8 @@ class LottiePreviewPanel(
             ),
         )
         updateStateMachineTab()
+        updateThemesTab()
+        updateSlotsTab()
         updateCode()
         updateToolbars()
         updateLabels()
@@ -859,6 +877,7 @@ class LottiePreviewPanel(
         }
         add(CodeToggleAction())
         add(cz.xprees.lottie.actions.OptimizeLottieAction())
+        add(ExportAction())
     }
 
     private abstract inner class PreviewAction(text: String, icon: javax.swing.Icon?) : DumbAwareAction(text, null, icon) {
@@ -1015,18 +1034,55 @@ class LottiePreviewPanel(
         }
     }
 
+    /** Saves a frame as PNG, or the animation or a marker as an animated GIF or a WebM video. */
+    private inner class ExportAction : DumbAwareAction(
+        LottieBundle.messagePointer("action.export.text"),
+        LottieBundle.messagePointer("action.export.description"),
+        AllIcons.ToolbarDecorator.Export,
+    ) {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabled = info != null && data != null && cz.xprees.lottie.preview.FrameRenderer.isAvailable()
+        }
+
+        override fun actionPerformed(e: AnActionEvent) {
+            val info = info ?: return
+            val bytes = data ?: return
+            val dialog = cz.xprees.lottie.export.ExportDialog(this@LottiePreviewPanel, info, info.inPoint + frame, themeId.takeIf { !isJson })
+            if (!dialog.showAndGet()) return
+            val settings = dialog.settings
+            val extension = settings.format.extension
+            val descriptor = com.intellij.openapi.fileChooser.FileSaverDescriptor(LottieBundle.message("export.save.title", extension.uppercase()), "", extension)
+            val base = file.nameWithoutExtension + (if (settings.format == cz.xprees.lottie.export.ExportFormat.PNG) "-${settings.frame.toLong()}" else "")
+            val target = com.intellij.openapi.fileChooser.FileChooserFactory.getInstance().createSaveFileDialog(descriptor, project)
+                .save(file.parent, "$base.$extension")?.file ?: return
+            val json = isJson
+            val animation = animationId
+            com.intellij.openapi.progress.ProgressManager.getInstance().run(object : com.intellij.openapi.progress.Task.Backgroundable(
+                project, LottieBundle.message("export.progress", target.name), true,
+            ) {
+                override fun run(indicator: com.intellij.openapi.progress.ProgressIndicator) {
+                    indicator.isIndeterminate = true
+                    val result = cz.xprees.lottie.export.AnimationExport.export(bytes, json, animation, info, settings)
+                    target.writeBytes(result)
+                    com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshIoFiles(listOf(target))
+                    cz.xprees.lottie.actions.LottieNotifications.info(project, LottieBundle.message("export.done", target.name, StringUtil.formatFileSize(result.size.toLong())))
+                }
+
+                override fun onThrowable(error: Throwable) {
+                    cz.xprees.lottie.actions.LottieNotifications.error(project, LottieBundle.message("export.failed", error.message ?: error.toString()))
+                }
+            })
+        }
+    }
+
     private inner class ThemeAction : ChoiceAction<String?>(LottieBundle.message("action.theme")) {
         override fun options() = listOf<String?>(null) + archive?.manifest?.themes?.map { it.id }.orEmpty()
         override fun selected() = themeId
         override fun label(option: String?) = option?.let { id -> archive?.manifest?.themes?.firstOrNull { it.id == id }?.label ?: id }
             ?: LottieBundle.message("action.theme.none")
         override fun visible() = archive?.manifest?.themes?.isNotEmpty() == true
-        override fun select(option: String?) {
-            themeId = option
-            browser?.call("setTheme", option)
-            // the palette follows the theme
-            scheduleUpdate(0)
-        }
+        override fun select(option: String?) = selectTheme(option)
     }
 
     private inner class StateMachineAction : ChoiceAction<String?>(LottieBundle.message("action.state.machine")) {
@@ -1071,6 +1127,101 @@ class LottiePreviewPanel(
         shownMachine = id?.let { archive.stateMachineText(it) }?.let(StateMachine::parse)
         stateMachinePanel.showDefinition(id, shownMachine)
         updateCode()
+    }
+
+    /** The *Themes* tab of `.lottie` files, before *Code*. */
+    private fun updateThemesTab() {
+        val archive = archive ?: return
+        if (sideTabs.indexOfComponent(themesPanel) < 0) {
+            sideTabs.insertTab(LottieBundle.message("themes.tab"), null, themesPanel, null, sideTabs.indexOfComponent(codePanel).coerceAtLeast(0))
+        }
+        themesPanel.show(archive, themeId, file.isWritable)
+    }
+
+    /** The animation shown as its file has it (no theme applied): the document, or the animation's JSON in the archive. */
+    private fun rawAnimation(): Any? {
+        val text = document?.text ?: archive?.let { a -> (animationId ?: a.defaultAnimationId)?.let(a::animationText) } ?: return null
+        return cz.xprees.lottie.json.MiniJson.parseOrNull(text)
+    }
+
+    /** The *Slots* tab, shown when the animation has slots (before *Code*). */
+    private fun updateSlotsTab() {
+        val slots = if (info?.slotIds.isNullOrEmpty()) emptyList() else cz.xprees.lottie.slots.LottieSlots.list(rawAnimation())
+        val index = sideTabs.indexOfComponent(slotsPanel)
+        if (slots.isEmpty()) {
+            if (index >= 0) sideTabs.removeTabAt(index)
+            return
+        }
+        if (index < 0) sideTabs.insertTab(LottieBundle.message("slots.tab"), null, slotsPanel, null, sideTabs.indexOfComponent(codePanel).coerceAtLeast(0))
+        slotsPanel.show(slots, document?.isWritable ?: file.isWritable)
+    }
+
+    private fun editSlot(slot: cz.xprees.lottie.slots.Slot) {
+        val root = rawAnimation() ?: return
+        val command = LottieBundle.message("slots.command", slot.id)
+        val title = LottieBundle.message("slots.edit.title", slot.id)
+        val slots = cz.xprees.lottie.slots.LottieSlots
+        val edits = try {
+            when (slot.kind) {
+                cz.xprees.lottie.slots.SlotKind.COLOR -> {
+                    val dialog = cz.xprees.lottie.themes.ThemeColorDialog(this, slot.id, slot.color)
+                    if (!dialog.showAndGet()) return
+                    slots.setColor(root, slot.id, dialog.color)
+                }
+                cz.xprees.lottie.slots.SlotKind.SCALAR -> {
+                    val text = com.intellij.openapi.ui.Messages.showInputDialog(this, LottieBundle.message("slots.edit.number"), title, null, slot.summary,
+                        object : com.intellij.openapi.ui.InputValidator {
+                            override fun checkInput(s: String) = s.trim().toDoubleOrNull() != null
+                            override fun canClose(s: String) = checkInput(s)
+                        }) ?: return
+                    slots.setScalar(root, slot.id, text.trim().toDouble())
+                }
+                cz.xprees.lottie.slots.SlotKind.VECTOR -> {
+                    val size = (slot.value as? List<*>)?.size ?: return
+                    fun parse(s: String) = s.split(',', ' ').filter { it.isNotBlank() }.map { it.trim().toDoubleOrNull() }
+                    val text = com.intellij.openapi.ui.Messages.showInputDialog(this, LottieBundle.message("slots.edit.vector", size), title, null, slot.summary,
+                        object : com.intellij.openapi.ui.InputValidator {
+                            override fun checkInput(s: String) = parse(s).let { v -> v.size == size && v.all { it != null } }
+                            override fun canClose(s: String) = checkInput(s)
+                        }) ?: return
+                    slots.setVector(root, slot.id, parse(text).map { it!! })
+                }
+                cz.xprees.lottie.slots.SlotKind.TEXT -> {
+                    val text = com.intellij.openapi.ui.Messages.showMultilineInputDialog(project, LottieBundle.message("slots.edit.text"), title,
+                        slot.value as? String ?: "", null, null) ?: return
+                    // Lottie text breaks lines with \r
+                    slots.setText(root, slot.id, text.replace("\r\n", "\r").replace('\n', '\r'))
+                }
+                cz.xprees.lottie.slots.SlotKind.IMAGE -> {
+                    val descriptor = com.intellij.openapi.fileChooser.FileChooserDescriptorFactory.createSingleFileDescriptor()
+                        .withFileFilter { it.extension?.lowercase() in setOf("png", "jpg", "jpeg") }
+                        .withTitle(title)
+                    val chosen = com.intellij.openapi.fileChooser.FileChooser.chooseFile(descriptor, project, null) ?: return
+                    val bytes = chosen.contentsToByteArray()
+                    val image = javax.imageio.ImageIO.read(java.io.ByteArrayInputStream(bytes))
+                        ?: throw IllegalArgumentException(LottieBundle.message("slots.edit.image.unreadable", chosen.name))
+                    val mime = if (chosen.extension.equals("png", ignoreCase = true)) "image/png" else "image/jpeg"
+                    slots.setImage(root, slot.id, bytes, mime, image.width, image.height)
+                }
+                else -> return
+            }
+        } catch (e: IllegalArgumentException) {
+            com.intellij.openapi.ui.Messages.showErrorDialog(this, e.message ?: e.toString(), title)
+            return
+        }
+        val document = document
+        if (document != null) cz.xprees.lottie.slots.SlotWriter.toDocument(project, document, edits, command)
+        else cz.xprees.lottie.slots.SlotWriter.toDotLottie(project, file, animationId ?: archive?.defaultAnimationId ?: return, edits, command)
+    }
+
+    /** Shows theme [id] (null: none) in the preview, as the toolbar's theme picker does. */
+    private fun selectTheme(id: String?) {
+        if (id == themeId) return
+        themeId = id
+        browser?.call("setTheme", id)
+        // the palette follows the theme
+        scheduleUpdate(0)
+        updateToolbars()
     }
 
     // ---- recolor ------------------------------------------------------------------------------------------------------
@@ -1189,6 +1340,8 @@ class LottiePreviewPanel(
             browser?.call("setStateMachine", id)
             updateToolbars()
         }
+
+        override fun target() = shownStateMachineId?.let { cz.xprees.lottie.statemachine.StateMachineTarget(file, it) }
 
         override fun editJson() {
             val id = shownStateMachineId ?: return

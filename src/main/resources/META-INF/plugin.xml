@@ -16,10 +16,14 @@
     <depends optional="true" config-file="lottie-rider.xml">com.intellij.modules.rider</depends>
     <!-- Tools for AI agents connected to the IDE's MCP server (Settings | Tools | MCP Server), when that bundled plugin is enabled -->
     <depends optional="true" config-file="lottie-mcp.xml">com.intellij.mcpServer</depends>
+    <!-- Diagrams (commercial IDEs): state machines as diagrams; elsewhere the State machine tab's own graph shows them -->
+    <depends optional="true" config-file="lottie-diagram.xml">com.intellij.diagram</depends>
 
     <resource-bundle>messages.LottieBundle</resource-bundle>
 
     <extensions defaultExtensionNs="com.intellij">
+        <!-- .lottie diffs (VCS, local history, Compare Files) as text: manifest, animations, state machines, themes -->
+        <diff.DiffTool implementation="cz.xprees.lottie.diff.DotLottieDiffTool" order="first"/>
         <!-- .lottie: dotLottie archives, opened in the preview only -->
         <fileType name="dotLottie" implementationClass="cz.xprees.lottie.lang.DotLottieFileType" fieldName="INSTANCE"
                   extensions="lottie"/>

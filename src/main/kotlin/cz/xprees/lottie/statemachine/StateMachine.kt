@@ -113,12 +113,86 @@ class StateMachine(val root: Map<String, Any?>) {
         else -> value
     }
 
+    private fun states(): List<Any?> = root["states"].arr().orEmpty()
+
+    /** Adds [state] (a state object with a `name`), or replaces the state of that name; a replacement without `transitions` keeps the old ones. */
+    fun setState(state: Map<String, Any?>): StateMachine {
+        val name = state["name"].str() ?: throw IllegalArgumentException("A state needs a 'name'")
+        val old = states().indexOfFirst { it.obj()?.get("name") == name }
+        if (old < 0) return copy("states", states() + LinkedHashMap(state))
+        val merged = LinkedHashMap(state)
+        if ("transitions" !in merged) states()[old].obj()?.get("transitions")?.let { merged["transitions"] = it }
+        return copy("states", states().toMutableList().also { it[old] = merged })
+    }
+
+    /** Removes state [name] and the transitions and interactions that lead to it. */
+    fun removeState(name: String): StateMachine {
+        val kept = states().filterNot { it.obj()?.get("name") == name }.map { item ->
+            val state = item.obj() ?: return@map item
+            val transitions = state["transitions"].arr() ?: return@map item
+            LinkedHashMap(state).apply { put("transitions", transitions.filterNot { it.obj()?.get("toState") == name }) }
+        }
+        var out = copy("states", kept)
+        root["interactions"].arr()?.let { list -> out = out.copy("interactions", list.filterNot { it.obj()?.get("stateName") == name }) }
+        return out
+    }
+
+    /** The transitions of state [from]. */
+    fun transitions(from: String): List<Map<String, Any?>> =
+        states().firstOrNull { it.obj()?.get("name") == from }.obj()?.get("transitions").arr().orEmpty().mapNotNull { it.obj() }
+
+    private fun editTransitions(from: String, change: (List<Any?>) -> List<Any?>): StateMachine {
+        val index = states().indexOfFirst { it.obj()?.get("name") == from }
+        require(index >= 0) { "No state '$from'" }
+        val state = states()[index].obj()!!
+        val updated = LinkedHashMap(state).apply { put("transitions", change(state["transitions"].arr().orEmpty())) }
+        return copy("states", states().toMutableList().also { it[index] = updated })
+    }
+
+    /** Adds [transition] (with its `toState`) to state [from]. */
+    fun addTransition(from: String, transition: Map<String, Any?>): StateMachine = editTransitions(from) { it + LinkedHashMap(transition) }
+
+    /** Removes the transition at [index] of state [from]. */
+    fun removeTransition(from: String, index: Int): StateMachine = editTransitions(from) { list ->
+        require(index in list.indices) { "State '$from' has ${list.size} transitions" }
+        list.filterIndexed { i, _ -> i != index }
+    }
+
+    fun setInitial(name: String): StateMachine = copy("initial", name)
+
+    val interactions: List<Map<String, Any?>> get() = root["interactions"].arr().orEmpty().mapNotNull { it.obj() }
+
+    fun addInteraction(interaction: Map<String, Any?>): StateMachine = copy("interactions", root["interactions"].arr().orEmpty() + LinkedHashMap(interaction))
+
+    fun removeInteraction(index: Int): StateMachine {
+        val list = root["interactions"].arr().orEmpty()
+        require(index in list.indices) { "The state machine has ${list.size} interactions" }
+        return copy("interactions", list.filterIndexed { i, _ -> i != index })
+    }
+
     private fun copy(key: String, value: Any?) = StateMachine(LinkedHashMap(root).apply { put(key, value) })
 
     companion object {
         fun parse(text: CharSequence): StateMachine? = MiniJson.parseOrNull(text).obj()?.let(::StateMachine)
 
         /** A valid input name: not empty, no `$` (reserved for references) and no leading `@` (the player's own inputs). */
+        /** A new state machine: one `PlaybackState` [state] (playing [animation], when given) as the initial state. */
+        fun create(state: String, animation: String?): StateMachine = StateMachine(
+            linkedMapOf(
+                "initial" to state,
+                "states" to listOf(linkedMapOf<String, Any?>("name" to state, "type" to "PlaybackState").apply {
+                    if (animation != null) put("animation", animation)
+                    put("transitions", emptyList<Any?>())
+                }),
+                "interactions" to emptyList<Any?>(),
+                "inputs" to emptyList<Any?>(),
+            ),
+        )
+
+        val STATE_TYPES = setOf("PlaybackState", "GlobalState")
+        val INTERACTION_TYPES = setOf("PointerDown", "PointerUp", "PointerEnter", "PointerExit", "PointerMove", "Click", "OnComplete", "OnLoopComplete")
+        val TRANSITION_TYPES = setOf("Transition", "Tweened")
+
         fun isValidInputName(name: String) = name.isNotBlank() && '$' !in name && !name.startsWith("@") && name == name.trim()
 
         /** [value] converted to [type], or the type's default (false, 0, ""). */

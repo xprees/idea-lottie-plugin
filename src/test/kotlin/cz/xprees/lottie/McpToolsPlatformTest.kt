@@ -12,6 +12,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import cz.xprees.lottie.dotlottie.DotLottieArchive
 import cz.xprees.lottie.dotlottie.DotLottieWriter
 import cz.xprees.lottie.json.MiniJson
+import cz.xprees.lottie.statemachine.StateMachine
 import cz.xprees.lottie.json.arr
 import cz.xprees.lottie.json.obj
 import cz.xprees.lottie.json.str
@@ -162,6 +163,54 @@ class McpToolsPlatformTest : BasePlatformTestCase() {
         // the guards still refer to it
         assertThat(list(deleted["problems"])).isNotEmpty
         assertThatThrownBy { tools.deleteInput(file, "enabled") }.hasMessageContaining("No input 'enabled'")
+    }
+
+    fun `test a state machine is created and built up, each step undoable`() {
+        val file = file("interactive.lottie")
+        val animation = DotLottieArchive.read(file.contentsToByteArray()).defaultAnimationId
+        val created = json(tools.createStateMachine(file, "button"))
+        assertThat(created["initial"]).isEqualTo("idle")
+        assertThat(list(created["states"]).single()["animation"]).isEqualTo(animation)
+        assertThat(DotLottieArchive.read(file.contentsToByteArray()).manifest.stateMachines.map { it.id }).contains("button", "toggle")
+        assertThatThrownBy { tools.createStateMachine(file, "Button") }.hasMessageContaining("already has a state machine")
+        assertThatThrownBy { tools.createStateMachine(file, "a b") }.hasMessageContaining("isn't a valid id")
+
+        tools.addInput(file, "hovered", "Boolean", stateMachine = "button")
+        json(tools.setState(file, """{"name":"hover","type":"PlaybackState","animation":"$animation","loop":true}""", "button"))
+        val withTransition = json(tools.addTransition(file, "idle", "hover", """[{"type":"Boolean","inputName":"hovered","conditionType":"Equal","compareTo":true}]""", stateMachine = "button"))
+        val idle = list(withTransition["states"]).first { it["name"] == "idle" }
+        assertThat(list(idle["transitions"]).single()["toState"]).isEqualTo("hover")
+        assertThat(withTransition["problems"].arr()).isEmpty()
+
+        // replacing a state keeps its transitions
+        json(tools.setState(file, """{"name":"idle","type":"PlaybackState","animation":"$animation","autoplay":true}""", "button"))
+        val machine = StateMachine.parse(DotLottieArchive.read(file.contentsToByteArray()).stateMachineText("button")!!)!!
+        assertThat(machine.transitions("idle")).hasSize(1)
+
+        val interaction = json(tools.addInteraction(file, """{"type":"PointerEnter","actions":[{"type":"SetBoolean","inputName":"hovered","value":true}]}""", "button"))
+        assertThat(list(interaction["interactions"]).single()["actions"]).isEqualTo(listOf("SetBoolean"))
+        assertThat(interaction["problems"].arr()).isEmpty()
+        val broken = json(tools.addTransition(file, "hover", "idle", """[{"type":"Numeric","inputName":"missing","conditionType":"Equal","compareTo":1}]""", stateMachine = "button"))
+        assertThat(list(broken["problems"]).map { it["message"] }).contains("Unknown input 'missing'")
+        json(tools.removeTransition(file, "hover", 0, "button"))
+
+        assertThatThrownBy { tools.removeState(file, "idle", "button") }.hasMessageContaining("is the initial state")
+        json(tools.setInitialState(file, "hover", "button"))
+        val removed = json(tools.removeState(file, "idle", "button"))
+        assertThat(list(removed["states"]).map { it["name"] }).containsExactly("hover")
+        json(tools.removeInteraction(file, 0, "button"))
+
+        assertThatThrownBy { tools.setState(file, """{"name":"x","type":"Wobble"}""", "button") }.hasMessageContaining("'type' is")
+        assertThatThrownBy { tools.addTransition(file, "hover", "nowhere", stateMachine = "button") }.hasMessageContaining("No state 'nowhere'")
+        assertThatThrownBy { tools.addInteraction(file, """{"type":"Hover","actions":[]}""", "button") }.hasMessageContaining("'type' is one of")
+        assertThatThrownBy { tools.removeInteraction(file, 3, "button") }.hasMessageContaining("has 0 interactions")
+
+        // every step was one command: undo walks back to the file without the state machine
+        val undo = com.intellij.openapi.command.undo.UndoManager.getInstance(project)
+        val editor = cz.xprees.lottie.preview.LottiePreviewFileEditor(project, file, null)
+        com.intellij.openapi.util.Disposer.register(testRootDisposable, editor)
+        repeat(14) { if (undo.isUndoAvailable(editor)) undo.undo(editor) }
+        assertThat(DotLottieArchive.read(file.contentsToByteArray()).manifest.stateMachines.map { it.id }).doesNotContain("button")
     }
 
     fun `test dotLottie 1 files are converted to 2`() {
@@ -337,6 +386,8 @@ class McpToolsPlatformTest : BasePlatformTestCase() {
             "lottie_describe", "dotlottie_describe", "dotlottie_state_machine", "dotlottie_check",
             "lottie_add_marker", "lottie_remove_marker", "dotlottie_add_input", "dotlottie_rename_input", "dotlottie_delete_input",
             "dotlottie_convert_to_v2", "lottie_extract", "lottie_pack", "lottie_render_frame", "lottie_code", "lottie_recolor", "lottie_optimize",
+            "lottie_export", "dotlottie_create_state_machine", "dotlottie_set_state", "dotlottie_remove_state", "dotlottie_set_initial_state",
+            "dotlottie_add_transition", "dotlottie_remove_transition", "dotlottie_add_interaction", "dotlottie_remove_interaction",
         )
     }
 }

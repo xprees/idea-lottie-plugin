@@ -21,6 +21,8 @@ class FrameRenderRequest(
     val height: Int,
     val background: String? = null,
     val themeId: String? = null,
+    /** Record the frames as a WebM video at this frame rate instead of returning images. */
+    val videoFps: Int? = null,
 )
 
 /** Renders frames to PNG with the preview's player in a hidden embedded browser (`web/render.html`). */
@@ -28,7 +30,10 @@ object FrameRenderer {
 
     fun isAvailable(): Boolean = JcefSupport.isAvailable()
 
-    /** The PNG bytes of each frame. Blocks until done (at most a minute); call it off the EDT and outside read actions. */
+    /**
+     * The PNG bytes of each frame, or with [FrameRenderRequest.videoFps] the one WebM video of them. Blocks until done (at most
+     * [TIMEOUT_S] seconds); call it off the EDT and outside read actions.
+     */
     fun render(request: FrameRenderRequest): List<ByteArray> {
         val answer = CompletableFuture<Map<String, Any?>>()
         val disposable = Disposer.newDisposable("Lottie frame render")
@@ -46,21 +51,23 @@ object FrameRenderer {
                             "frames" to request.frames,
                             "width" to request.width,
                             "height" to request.height,
+                            "video" to request.videoFps?.let { mapOf("fps" to it) },
                         )
                     },
                     dataProvider = { name -> if (name == "animation") request.data else null },
-                    onMessage = { if (it["type"] == "rendered" || it["type"] == "renderError") answer.complete(it) },
+                    onMessage = { if (it["type"] == "rendered" || it["type"] == "video" || it["type"] == "renderError") answer.complete(it) },
                     page = "web/render.html",
                     offscreen = true,
                 )
             }, ModalityState.any())
             val message = answer.get(TIMEOUT_S, TimeUnit.SECONDS)
             if (message["type"] == "renderError") throw IllegalStateException(message["message"] as? String ?: "The frame could not be rendered")
+            if (message["type"] == "video") return listOf(Base64.getDecoder().decode((message["data"] as String).substringAfter(',')))
             return (message["images"] as? List<*>).orEmpty().map { Base64.getDecoder().decode((it as String).substringAfter(',')) }
         } finally {
             ApplicationManager.getApplication().invokeLater({ Disposer.dispose(disposable) }, ModalityState.any())
         }
     }
 
-    private const val TIMEOUT_S = 60L
+    private const val TIMEOUT_S = 300L
 }

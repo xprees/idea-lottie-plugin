@@ -34,6 +34,8 @@ import cz.xprees.lottie.statemachine.StateMachineDocuments
 import cz.xprees.lottie.statemachine.StateMachineInput
 import cz.xprees.lottie.statemachine.StateMachineVirtualFile
 import cz.xprees.lottie.preview.FrameRenderRequest
+import cz.xprees.lottie.export.ExportFormat
+import cz.xprees.lottie.export.ExportSettings
 import java.io.File
 import java.nio.file.Path
 
@@ -373,6 +375,151 @@ class LottieMcpTools(internal val project: Project, internal val root: VirtualFi
         )
     }
 
+    // ---- state machine authoring ----------------------------------------------------------------------------------------
+
+    private fun jsonObject(text: String, what: String): Map<String, Any?> =
+        MiniJson.parseOrNull(text).obj() ?: throw ToolError("'$what' is a JSON object, not: ${text.take(80)}")
+
+    /** Creates state machine [id]: one PlaybackState [state] playing [animation] (default: the initial animation), listed in the manifest. */
+    fun createStateMachine(file: VirtualFile, id: String, state: String = "idle", animation: String? = null): String {
+        val archive = archive(file)
+        if (archive.specVersion < 2) throw ToolError("State machines need dotLottie 2.0; convert the file first (dotlottie_convert_to_v2).")
+        if (!id.matches(Regex("[A-Za-z0-9_-]+"))) throw ToolError("'$id' isn't a valid id; use letters, digits, '-' and '_'.")
+        if (stateMachineIds(archive).any { it.equals(id, ignoreCase = true) }) throw ToolError("'${pathOf(file)}' already has a state machine '$id'.")
+        val ids = archive.manifest.animations.map { it.id }
+        if (animation != null && animation !in ids) throw ToolError("No animation '$animation'. Animations: ${ids.joinToString()}.")
+        val machine = StateMachine.create(state, animation ?: archive.defaultAnimationId)
+        @Suppress("UNCHECKED_CAST")
+        val manifest: MutableMap<String, Any?> = archive.bytes("manifest.json")?.toString(Charsets.UTF_8)?.let(MiniJson::parseOrNull) as? MutableMap<String, Any?>
+            ?: linkedMapOf<String, Any?>("version" to "2")
+        @Suppress("UNCHECKED_CAST")
+        val list = manifest["stateMachines"] as? MutableList<Any?> ?: ArrayList<Any?>().also { manifest["stateMachines"] = it }
+        list += linkedMapOf<String, Any?>("id" to id)
+        DotLottieFiles.replaceEntries(
+            project, file,
+            mapOf(
+                StateMachineVirtualFile.entryPath(id) to machine.toJson().toByteArray(Charsets.UTF_8),
+                "manifest.json" to MiniJson.write(manifest, pretty = true).toByteArray(Charsets.UTF_8),
+            ),
+            "Create state machine",
+        )
+        return machineSummary(file, id, "Create state machine")
+    }
+
+    fun setState(file: VirtualFile, state: String, stateMachine: String? = null): String {
+        val obj = jsonObject(state, "state")
+        val name = obj["name"].str()?.takeIf { it.isNotBlank() } ?: throw ToolError("The state needs a 'name'.")
+        val type = obj["type"].str()
+        if (type !in StateMachine.STATE_TYPES) throw ToolError("The state's 'type' is ${StateMachine.STATE_TYPES.joinToString(" or ")}.")
+        obj["transitions"]?.let { t -> if (t.arr() == null) throw ToolError("'transitions' is an array.") }
+        return editStructure(file, stateMachine, "Set state") { it.setState(obj) }
+    }
+
+    fun removeState(file: VirtualFile, name: String, stateMachine: String? = null): String =
+        editStructure(file, stateMachine, "Remove state") { machine ->
+            requireState(machine, name)
+            if (machine.initial == name) throw ToolError("'$name' is the initial state; make another state initial first (dotlottie_set_initial_state).")
+            machine.removeState(name)
+        }
+
+    fun setInitialState(file: VirtualFile, name: String, stateMachine: String? = null): String =
+        editStructure(file, stateMachine, "Set initial state") { machine ->
+            requireState(machine, name)
+            machine.setInitial(name)
+        }
+
+    fun addTransition(file: VirtualFile, from: String, to: String, guards: String? = null, type: String = "Transition", stateMachine: String? = null): String {
+        if (type !in StateMachine.TRANSITION_TYPES) throw ToolError("'type' is ${StateMachine.TRANSITION_TYPES.joinToString(" or ")}.")
+        val guardList = guards?.takeIf { it.isNotBlank() }?.let { text ->
+            val list = MiniJson.parseOrNull(text).arr() ?: throw ToolError("'guards' is a JSON array of guard objects.")
+            list.forEachIndexed { i, g ->
+                val guard = g.obj() ?: throw ToolError("Guard ${i + 1} isn't an object.")
+                if (guard["type"].str() !in setOf("Numeric", "String", "Boolean", "Event")) throw ToolError("Guard ${i + 1}: 'type' is Numeric, String, Boolean or Event.")
+                if (guard["inputName"].str() == null) throw ToolError("Guard ${i + 1} needs an 'inputName'.")
+            }
+            list
+        }
+        return editStructure(file, stateMachine, "Add transition") { machine ->
+            requireState(machine, from)
+            requireState(machine, to)
+            val transition = linkedMapOf<String, Any?>("type" to type, "toState" to to)
+            if (guardList != null) transition["guards"] = guardList
+            machine.addTransition(from, transition)
+        }
+    }
+
+    fun removeTransition(file: VirtualFile, from: String, index: Int, stateMachine: String? = null): String =
+        editStructure(file, stateMachine, "Remove transition") { machine ->
+            requireState(machine, from)
+            val count = machine.transitions(from).size
+            if (index !in 0 until count) throw ToolError("State '$from' has $count transitions; 'index' is 0 to ${count - 1}.")
+            machine.removeTransition(from, index)
+        }
+
+    fun addInteraction(file: VirtualFile, interaction: String, stateMachine: String? = null): String {
+        val obj = jsonObject(interaction, "interaction")
+        if (obj["type"].str() !in StateMachine.INTERACTION_TYPES) throw ToolError("The interaction's 'type' is one of ${StateMachine.INTERACTION_TYPES.joinToString()}.")
+        if (obj["actions"].arr() == null) throw ToolError("The interaction needs 'actions', an array of action objects.")
+        return editStructure(file, stateMachine, "Add interaction") { it.addInteraction(obj) }
+    }
+
+    fun removeInteraction(file: VirtualFile, index: Int, stateMachine: String? = null): String =
+        editStructure(file, stateMachine, "Remove interaction") { machine ->
+            val count = machine.interactions.size
+            if (index !in 0 until count) throw ToolError("The state machine has $count interactions; 'index' is 0 to ${count - 1}.")
+            machine.removeInteraction(index)
+        }
+
+    private fun requireState(machine: StateMachine, name: String) {
+        if (name !in machine.stateNames) throw ToolError("No state '$name'. States: ${machine.stateNames.joinToString().ifEmpty { "none" }}.")
+    }
+
+    private fun editStructure(file: VirtualFile, stateMachine: String?, command: String, change: (StateMachine) -> StateMachine): String {
+        requireDotLottie(file)
+        StateMachineDocuments.getInstance(project).flush(file)
+        val archive = archive(file)
+        val id = stateMachineId(file, archive, stateMachine)
+        val changed = change(archiveMachine(file, archive, id))
+        DotLottieFiles.replaceEntries(project, file, mapOf(StateMachineVirtualFile.entryPath(id) to changed.toJson().toByteArray(Charsets.UTF_8)), command)
+        return machineSummary(file, id, command)
+    }
+
+    /** The states (with their transitions), interactions and problems of state machine [id] as saved. */
+    private fun machineSummary(file: VirtualFile, id: String, command: String): String {
+        val archive = archive(file)
+        val machine = archiveMachine(file, archive, id)
+        val states = machine.root["states"].arr().orEmpty().mapNotNull { it.obj() }.map { state ->
+            linkedMapOf<String, Any?>("name" to state["name"], "type" to state["type"]).apply {
+                state["animation"]?.let { put("animation", it) }
+                state["segment"]?.let { put("segment", it) }
+                put("transitions", state["transitions"].arr().orEmpty().mapNotNull { it.obj() }.mapIndexed { i, t ->
+                    linkedMapOf<String, Any?>("index" to i, "toState" to t["toState"]).apply {
+                        t["guards"].arr()?.takeIf { it.isNotEmpty() }?.let { put("guards", it) }
+                    }
+                })
+            }
+        }
+        val interactions = machine.interactions.mapIndexed { i, it ->
+            linkedMapOf<String, Any?>("index" to i, "type" to it["type"]).apply {
+                it["layerName"]?.let { l -> put("layerName", l) }
+                it["stateName"]?.let { l -> put("stateName", l) }
+                put("actions", it["actions"].arr().orEmpty().mapNotNull { a -> a.obj()?.get("type") })
+            }
+        }
+        return json(
+            linkedMapOf(
+                "path" to pathOf(file),
+                "stateMachine" to id,
+                "initial" to machine.initial,
+                "states" to states,
+                "interactions" to interactions,
+                "inputs" to machine.inputs.map(::input),
+                "problems" to problems(archive, machine),
+                "undo" to "one undoable command ($command)",
+            ),
+        )
+    }
+
     /** Converts a dotLottie 1.0 file to 2.0 in place. */
     fun convertToV2(file: VirtualFile): String {
         requireDotLottie(file)
@@ -519,6 +666,76 @@ class LottieMcpTools(internal val project: Project, internal val root: VirtualFi
         if (job.request.themeId != null) result["theme"] = job.request.themeId
         result["width"] = job.request.width
         result["height"] = job.request.height
+        return json(result)
+    }
+
+    class ExportJob(val data: ByteArray, val json: Boolean, val info: LottieInfo, val settings: ExportSettings, val file: VirtualFile, val animation: String?, val output: String?)
+
+    /**
+     * Checks an export call (read access): [format] gif or webm, the range of marker [marker] or [start]..[end] (composition frames,
+     * default: the whole animation) at [fps], the longest side [size], [background] and dotLottie [theme].
+     */
+    fun prepareExport(
+        file: VirtualFile,
+        format: String,
+        marker: String? = null,
+        start: Double? = null,
+        end: Double? = null,
+        fps: Int = 30,
+        size: Int = DEFAULT_SIZE,
+        background: String? = null,
+        theme: String? = null,
+        animation: String? = null,
+        output: String? = null,
+    ): ExportJob {
+        val kind = ExportFormat.entries.firstOrNull { it != ExportFormat.PNG && it.extension.equals(format.trim(), ignoreCase = true) }
+            ?: throw ToolError("'format' is gif or webm (use lottie_render_frame for one PNG frame).")
+        if (marker != null && (start != null || end != null)) throw ToolError("Pass either 'marker' or 'start'/'end', not both.")
+        if (fps !in 1..60) throw ToolError("'fps' is 1 to 60.")
+        if (output != null && !output.endsWith(".${kind.extension}", ignoreCase = true)) throw ToolError("'output' is a .${kind.extension} path inside the project.")
+        val check = prepareRender(file, null, null, size, background, theme, animation, null)
+        val (id, tree) = animationRoot(file, animation)
+        val info = info(file, tree)
+        val (from, to) = if (marker != null) {
+            val m = info.markers.firstOrNull { it.name == marker } ?: info.markers.firstOrNull { it.comment == marker }
+                ?: throw ToolError("No marker '$marker' in '${pathOf(file)}'. Markers: ${info.markers.joinToString { it.name }.ifEmpty { "none" }}.")
+            m.start to m.end
+        } else {
+            (start ?: info.inPoint) to (end ?: info.outPoint)
+        }
+        if (from < info.inPoint || to > info.outPoint || to <= from) {
+            throw ToolError("The range ${num(from)}–${num(to)} isn't inside the animation's ${num(info.inPoint)}–${num(info.outPoint)}.")
+        }
+        val settings = ExportSettings(kind, size, check.request.background, from, from, to, fps, theme)
+        return ExportJob(check.request.data, check.request.json, info, settings, file, id, output?.let(::relativize))
+    }
+
+    /** Saves an export at the job's output path inside the project (a new file, one undoable command; on the EDT), or in the temporary folder. */
+    fun saveExport(job: ExportJob, bytes: ByteArray, frames: Int): String {
+        val ext = job.settings.format.extension
+        val base = "${job.file.nameWithoutExtension}${job.animation?.let { "-${DotLottieWriter.sanitizeId(it)}" } ?: ""}" +
+            "-${num(job.settings.start)}-${num(job.settings.end)}" + (job.settings.themeId?.let { "-$it" } ?: "")
+        val saved = if (job.output != null) {
+            val dir = job.output.substringBeforeLast('/', "")
+            val directory = (if (dir.isEmpty()) root else root.findFileByRelativePath(dir))?.takeIf { it.isDirectory }
+                ?: throw ToolError("No folder '$dir' in the project for the export.")
+            val name = job.output.substringAfterLast('/')
+            WriteCommandAction.writeCommandAction(project).withName("Export Lottie animation").compute<VirtualFile, Exception> {
+                directory.createChildData(this, LottieFiles.uniqueName(directory, name.substringBeforeLast('.'), ext)).also { it.setBinaryContent(bytes) }
+            }.let(::pathOf)
+        } else {
+            val folder = File(System.getProperty("java.io.tmpdir"), "lottie-render").apply { mkdirs() }
+            File(folder, "$base.$ext").apply { writeBytes(bytes) }.absolutePath
+        }
+        val result = linkedMapOf<String, Any?>("file" to saved, "path" to pathOf(job.file))
+        if (job.animation != null) result["animation"] = job.animation
+        result["format"] = ext
+        result["start"] = job.settings.start
+        result["end"] = job.settings.end
+        result["fps"] = job.settings.fps
+        result["frames"] = frames
+        if (job.settings.themeId != null) result["theme"] = job.settings.themeId
+        result["bytes"] = bytes.size
         return json(result)
     }
 

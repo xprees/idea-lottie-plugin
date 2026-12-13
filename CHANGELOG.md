@@ -4,6 +4,17 @@
 
 ### Added
 
+- A *Slots* tab: the slots of the animation with their default values; change colors, numbers, vectors and text, or embed
+  another image, each as one undoable change
+- A *Graph* view in the State machine tab: states, transitions with their guards and the global state, following the running
+  machine; *Open as Diagram* shows it with the IDE's Diagrams where installed
+- *Export Animation…* in the preview toolbar: a frame as PNG, or the animation or a marker's segment as GIF or WebM, with
+  size, frame rate, background and the selected theme; WebM is encoded frame by frame (WebCodecs), so no frame is dropped
+- MCP tool `lottie_export`: the same GIF and WebM export for agents
+- A *Themes* tab for dotLottie 2.0 files: show, add, duplicate, rename and delete themes, and change or remove their rules
+  (keyframed colors keep their animation), each as one undoable change
+- `.lottie` diffs as text in Git and other VCS diffs, Local History and Compare Files: manifest, animations, state machines and
+  themes pretty-printed, images as size and hash, with a summary of the entries changed, added and removed
 - MCP tool `lottie_render_frame`: renders a frame or a marker's first frame of a Lottie JSON or `.lottie` file to a PNG (size,
   background and dotLottie theme), so an agent can see the animation
 - MCP tool `lottie_code`: the *Code* tab's integration code (component, markers, state machine) for the project's player or a

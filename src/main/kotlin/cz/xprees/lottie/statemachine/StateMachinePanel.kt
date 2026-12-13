@@ -44,7 +44,7 @@ import javax.swing.ListCellRenderer
  *
  * Without a running machine the inputs show their initial values from the file, read-only.
  */
-class StateMachinePanel(private val callbacks: Callbacks) : JPanel(BorderLayout()) {
+class StateMachinePanel(private val callbacks: Callbacks) : JPanel(BorderLayout()), com.intellij.openapi.actionSystem.UiDataProvider {
 
     interface Callbacks {
         fun setInput(name: String, type: InputType, value: Any?)
@@ -62,6 +62,9 @@ class StateMachinePanel(private val callbacks: Callbacks) : JPanel(BorderLayout(
         fun customEventsCode(): String
         /** The name of that platform, for the copy buttons' tooltips. */
         fun codePlatformName(): String
+
+        /** The state machine shown, for actions such as opening it as a diagram. */
+        fun target(): StateMachineTarget? = null
     }
 
     /** A running machine as the player reports it. */
@@ -93,6 +96,7 @@ class StateMachinePanel(private val callbacks: Callbacks) : JPanel(BorderLayout(
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
         border = JBUI.Borders.empty(4, 8)
     }
+    private val graph = StateMachineGraphComponent()
     private val log = DefaultListModel<LogEntry>()
     private val logList = JBList(log).apply {
         cellRenderer = LogRenderer()
@@ -105,6 +109,8 @@ class StateMachinePanel(private val callbacks: Callbacks) : JPanel(BorderLayout(
             add(Separator.getInstance())
             add(Action(LottieBundle.message("sm.action.add.input"), AllIcons.General.Add, needsMachine = true) { callbacks.addInput() })
             add(Action(LottieBundle.message("sm.action.edit.json"), AllIcons.Actions.Edit, needsMachine = true) { callbacks.editJson() })
+            // with Diagrams (commercial IDEs) the machine also opens as a diagram
+            ActionManager.getInstance().getAction(StateMachineTarget.DIAGRAM_ACTION)?.let(::add)
             add(Separator.getInstance())
             add(Action(LottieBundle.message("sm.action.copy.listener"), AllIcons.Actions.Copy) { copy(callbacks.customEventsCode()) })
             add(Action(LottieBundle.message("sm.action.clear.log"), AllIcons.Actions.GC) { log.clear() })
@@ -124,22 +130,32 @@ class StateMachinePanel(private val callbacks: Callbacks) : JPanel(BorderLayout(
             add(JBScrollPane(logList).apply { border = JBUI.Borders.customLineTop(JBColor.border()) }, BorderLayout.CENTER)
         }
         add(JBSplitter(true, "cz.xprees.lottie.sm.proportion", 0.6f).apply {
-            firstComponent = JBScrollPane(inputsPanel, JBScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JBScrollPane.HORIZONTAL_SCROLLBAR_NEVER).apply { border = JBUI.Borders.empty() }
+            firstComponent = com.intellij.ui.components.JBTabbedPane().apply {
+                tabComponentInsets = JBUI.emptyInsets()
+                addTab(LottieBundle.message("sm.tab.inputs"), JBScrollPane(inputsPanel, JBScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JBScrollPane.HORIZONTAL_SCROLLBAR_NEVER).apply { border = JBUI.Borders.empty() })
+                addTab(LottieBundle.message("sm.tab.graph"), JBScrollPane(graph).apply { border = JBUI.Borders.empty() })
+            }
             secondComponent = logPanel
         }, BorderLayout.CENTER)
         rebuild()
+    }
+
+    override fun uiDataSnapshot(sink: com.intellij.openapi.actionSystem.DataSink) {
+        sink[StateMachineTarget.KEY] = callbacks.target().takeIf { machine != null }
     }
 
     /** Shows state machine [id] as its file defines it ([definition] null: missing or unreadable). */
     fun showDefinition(id: String?, definition: StateMachine?) {
         machineId = id
         machine = definition
+        graph.show(definition?.let(StateGraph::of) ?: StateGraph(null, emptyList(), emptyList()))
         rebuild()
     }
 
     fun showSnapshot(snapshot: Snapshot) {
         val inputsChanged = this.snapshot?.running != snapshot.running || this.snapshot?.values?.keys != snapshot.values.keys
         this.snapshot = snapshot
+        graph.showCurrent(snapshot.state.takeIf { snapshot.running && it.isNotEmpty() })
         if (inputsChanged) rebuild() else updateValues()
         updateTitle()
     }
