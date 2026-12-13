@@ -43,7 +43,7 @@ class ExportTest {
     @Test
     fun `encodes a looping GIF with transparency`() {
         val frames = listOf(frame(Color.RED, true), frame(Color.GREEN, true), frame(Color.BLUE, true))
-        val gif = GifEncoder.encode(frames, 25.0)
+        val gif = GifEncoder.encode(frames, 30.0)
         val reader = ImageIO.getImageReadersByFormatName("gif").next()
         reader.input = ImageIO.createImageInputStream(ByteArrayInputStream(gif))
         assertThat(reader.getNumImages(true)).isEqualTo(3)
@@ -53,7 +53,13 @@ class ExportTest {
         val meta = reader.getImageMetadata(0)
         val root = meta.getAsTree(meta.nativeMetadataFormatName) as IIOMetadataNode
         val control = root.getElementsByTagName("GraphicControlExtension").item(0) as IIOMetadataNode
-        assertThat(control.getAttribute("delayTime")).isEqualTo("4")
+        assertThat(control.getAttribute("delayTime")).isEqualTo("3")
+        val delays = (0 until 3).map { i ->
+            val m = reader.getImageMetadata(i)
+            ((m.getAsTree(m.nativeMetadataFormatName) as IIOMetadataNode).getElementsByTagName("GraphicControlExtension").item(0) as IIOMetadataNode)
+                .getAttribute("delayTime").toInt()
+        }
+        assertThat(delays.sum()).isEqualTo(10)
         assertThat(control.getAttribute("transparentColorFlag")).isEqualTo("TRUE")
         assertThat((root.getElementsByTagName("ApplicationExtension").item(0) as IIOMetadataNode).getAttribute("applicationID")).isEqualTo("NETSCAPE")
     }

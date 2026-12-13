@@ -2,6 +2,7 @@ package cz.xprees.lottie.mcp
 
 import com.intellij.mcpserver.McpExpectedError
 import com.intellij.mcpserver.McpToolset
+import cz.xprees.lottie.export.AnimationExport
 import com.intellij.mcpserver.annotations.McpDescription
 import com.intellij.mcpserver.annotations.McpTool
 import com.intellij.mcpserver.annotations.McpToolHintValue
@@ -181,6 +182,39 @@ class LottieToolset : McpToolset {
             }
         }
         withContext(Dispatchers.EDT) { tools.saveRender(job, png) }
+    }
+
+    @McpTool(name = "lottie_export", title = "Export Lottie animation")
+    @McpDescription(
+        """Exports a Lottie JSON file or an animation of a .lottie file as an animated GIF (looping, transparency kept) or a WebM
+        video, rendered by the IDE's player: the whole animation, a marker's segment or a frame range. Returns the file's path.
+        Needs the IDE's embedded browser (JCEF). Reads unsaved editor changes.""",
+    )
+    @McpToolHints(readOnlyHint = McpToolHintValue.FALSE, destructiveHint = McpToolHintValue.FALSE, openWorldHint = McpToolHintValue.FALSE)
+    suspend fun lottie_export(
+        @McpDescription(PATH) path: String,
+        @McpDescription("gif or webm") format: String,
+        @McpDescription("Export this marker's segment") marker: String? = null,
+        @McpDescription("First frame, in composition frames (default: the in point)") start: Double? = null,
+        @McpDescription("End frame, in composition frames (default: the out point)") end: Double? = null,
+        @McpDescription("Frames per second, 1 to 60 (default 30)") fps: Int = 30,
+        @McpDescription("Longest side in pixels, 16 to 2048 (default 512)") size: Int = LottieMcpTools.DEFAULT_SIZE,
+        @McpDescription("Background: a color like #ffffff, or transparent (default; WebM uses white)") background: String? = null,
+        @McpDescription("For .lottie files: id of a theme to apply") theme: String? = null,
+        @McpDescription(ANIMATION) animation: String? = null,
+        @McpDescription("Save at this path inside the project (a new file next to existing ones is kept); default: the system's temporary folder") output: String? = null,
+    ): String = call(path, "Exporting $path") { tools, file ->
+        if (!FrameRenderer.isAvailable()) throw ToolError("Exporting needs the IDE's embedded browser (JCEF), which this IDE runtime doesn't have.")
+        val job = readAction { tools.prepareExport(file, format, marker, start, end, fps, size, background, theme, animation, output) }
+        val frames = AnimationExport.frames(job.info, job.settings).size
+        val bytes = withContext(Dispatchers.IO) {
+            try {
+                AnimationExport.export(job.data, job.json, job.animation, job.info, job.settings)
+            } catch (e: Exception) {
+                throw ToolError("The animation couldn't be exported: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+        withContext(Dispatchers.EDT) { tools.saveExport(job, bytes, frames) }
     }
 
     @McpTool(name = "lottie_code", title = "Code to use a Lottie animation")

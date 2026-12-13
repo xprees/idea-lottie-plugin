@@ -34,6 +34,8 @@ import cz.xprees.lottie.statemachine.StateMachineDocuments
 import cz.xprees.lottie.statemachine.StateMachineInput
 import cz.xprees.lottie.statemachine.StateMachineVirtualFile
 import cz.xprees.lottie.preview.FrameRenderRequest
+import cz.xprees.lottie.export.ExportFormat
+import cz.xprees.lottie.export.ExportSettings
 import java.io.File
 import java.nio.file.Path
 
@@ -519,6 +521,76 @@ class LottieMcpTools(internal val project: Project, internal val root: VirtualFi
         if (job.request.themeId != null) result["theme"] = job.request.themeId
         result["width"] = job.request.width
         result["height"] = job.request.height
+        return json(result)
+    }
+
+    class ExportJob(val data: ByteArray, val json: Boolean, val info: LottieInfo, val settings: ExportSettings, val file: VirtualFile, val animation: String?, val output: String?)
+
+    /**
+     * Checks an export call (read access): [format] gif or webm, the range of marker [marker] or [start]..[end] (composition frames,
+     * default: the whole animation) at [fps], the longest side [size], [background] and dotLottie [theme].
+     */
+    fun prepareExport(
+        file: VirtualFile,
+        format: String,
+        marker: String? = null,
+        start: Double? = null,
+        end: Double? = null,
+        fps: Int = 30,
+        size: Int = DEFAULT_SIZE,
+        background: String? = null,
+        theme: String? = null,
+        animation: String? = null,
+        output: String? = null,
+    ): ExportJob {
+        val kind = ExportFormat.entries.firstOrNull { it != ExportFormat.PNG && it.extension.equals(format.trim(), ignoreCase = true) }
+            ?: throw ToolError("'format' is gif or webm (use lottie_render_frame for one PNG frame).")
+        if (marker != null && (start != null || end != null)) throw ToolError("Pass either 'marker' or 'start'/'end', not both.")
+        if (fps !in 1..60) throw ToolError("'fps' is 1 to 60.")
+        if (output != null && !output.endsWith(".${kind.extension}", ignoreCase = true)) throw ToolError("'output' is a .${kind.extension} path inside the project.")
+        val check = prepareRender(file, null, null, size, background, theme, animation, null)
+        val (id, tree) = animationRoot(file, animation)
+        val info = info(file, tree)
+        val (from, to) = if (marker != null) {
+            val m = info.markers.firstOrNull { it.name == marker } ?: info.markers.firstOrNull { it.comment == marker }
+                ?: throw ToolError("No marker '$marker' in '${pathOf(file)}'. Markers: ${info.markers.joinToString { it.name }.ifEmpty { "none" }}.")
+            m.start to m.end
+        } else {
+            (start ?: info.inPoint) to (end ?: info.outPoint)
+        }
+        if (from < info.inPoint || to > info.outPoint || to <= from) {
+            throw ToolError("The range ${num(from)}–${num(to)} isn't inside the animation's ${num(info.inPoint)}–${num(info.outPoint)}.")
+        }
+        val settings = ExportSettings(kind, size, check.request.background, from, from, to, fps, theme)
+        return ExportJob(check.request.data, check.request.json, info, settings, file, id, output?.let(::relativize))
+    }
+
+    /** Saves an export at the job's output path inside the project (a new file, one undoable command; on the EDT), or in the temporary folder. */
+    fun saveExport(job: ExportJob, bytes: ByteArray, frames: Int): String {
+        val ext = job.settings.format.extension
+        val base = "${job.file.nameWithoutExtension}${job.animation?.let { "-${DotLottieWriter.sanitizeId(it)}" } ?: ""}" +
+            "-${num(job.settings.start)}-${num(job.settings.end)}" + (job.settings.themeId?.let { "-$it" } ?: "")
+        val saved = if (job.output != null) {
+            val dir = job.output.substringBeforeLast('/', "")
+            val directory = (if (dir.isEmpty()) root else root.findFileByRelativePath(dir))?.takeIf { it.isDirectory }
+                ?: throw ToolError("No folder '$dir' in the project for the export.")
+            val name = job.output.substringAfterLast('/')
+            WriteCommandAction.writeCommandAction(project).withName("Export Lottie animation").compute<VirtualFile, Exception> {
+                directory.createChildData(this, LottieFiles.uniqueName(directory, name.substringBeforeLast('.'), ext)).also { it.setBinaryContent(bytes) }
+            }.let(::pathOf)
+        } else {
+            val folder = File(System.getProperty("java.io.tmpdir"), "lottie-render").apply { mkdirs() }
+            File(folder, "$base.$ext").apply { writeBytes(bytes) }.absolutePath
+        }
+        val result = linkedMapOf<String, Any?>("file" to saved, "path" to pathOf(job.file))
+        if (job.animation != null) result["animation"] = job.animation
+        result["format"] = ext
+        result["start"] = job.settings.start
+        result["end"] = job.settings.end
+        result["fps"] = job.settings.fps
+        result["frames"] = frames
+        if (job.settings.themeId != null) result["theme"] = job.settings.themeId
+        result["bytes"] = bytes.size
         return json(result)
     }
 

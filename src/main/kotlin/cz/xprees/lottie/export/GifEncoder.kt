@@ -35,8 +35,9 @@ object GifEncoder {
         ImageIO.createImageOutputStream(out).use { stream ->
             writer.output = stream
             writer.prepareWriteSequence(null)
-            val delay = (100.0 / fps).toInt().coerceAtLeast(2)
             frames.forEachIndexed { i, frame ->
+                // centisecond delays that add up to the real time, so 30 fps alternates 3 and 4
+                val delay = (Math.round((i + 1) * 100.0 / fps) - Math.round(i * 100.0 / fps)).toInt().coerceAtLeast(2)
                 val indexed = BufferedImage(frame.width, frame.height, BufferedImage.TYPE_BYTE_INDEXED, model)
                 val raster = indexed.raster
                 for (y in 0 until frame.height) for (x in 0 until frame.width) {
