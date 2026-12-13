@@ -4,6 +4,8 @@
 
 ### Added
 
+- A *Themes* tab for dotLottie 2.0 files: show, add, duplicate, rename and delete themes, and change or remove their rules
+  (keyframed colors keep their animation), each as one undoable change
 - `.lottie` diffs as text in Git and other VCS diffs, Local History and Compare Files: manifest, animations, state machines and
   themes pretty-printed, images as size and hash, with a summary of the entries changed, added and removed
 - MCP tool `lottie_render_frame`: renders a frame or a marker's first frame of a Lottie JSON or `.lottie` file to a PNG (size,

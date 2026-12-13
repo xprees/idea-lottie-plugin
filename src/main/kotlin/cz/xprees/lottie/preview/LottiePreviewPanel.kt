@@ -316,6 +316,21 @@ class LottiePreviewPanel(
     /** The side panel: for `.lottie` files the details, the state machine when the file has one, and the code; for JSON the code. */
     private val sideTabs = JBTabbedPane()
     private val stateMachinePanel by lazy { StateMachinePanel(stateMachineCallbacks) }
+    private val themesPanel by lazy {
+        cz.xprees.lottie.themes.ThemesPanel(object : cz.xprees.lottie.themes.ThemesPanel.Callbacks {
+            override fun showTheme(id: String?) = selectTheme(id)
+            override fun edit(command: String, edit: (DotLottieArchive) -> Map<String, ByteArray?>) {
+                val current = runCatching { DotLottieArchive.read(file.contentsToByteArray()) }.getOrNull() ?: return
+                val changes = try {
+                    edit(current)
+                } catch (e: IllegalArgumentException) {
+                    com.intellij.openapi.ui.Messages.showErrorDialog(this@LottiePreviewPanel, e.message ?: e.toString(), command)
+                    return
+                }
+                cz.xprees.lottie.dotlottie.DotLottieFiles.replaceEntries(project, file, changes, command)
+            }
+        })
+    }
     private val codePanel = CodeSnippetsPanel(project, this)
     /** The shown state machine as its file defines it, and the values of the running one (for the Code tab). */
     private var shownMachine: StateMachine? = null
@@ -544,6 +559,7 @@ class LottiePreviewPanel(
             ),
         )
         updateStateMachineTab()
+        updateThemesTab()
         updateCode()
         updateToolbars()
         updateLabels()
@@ -1021,12 +1037,7 @@ class LottiePreviewPanel(
         override fun label(option: String?) = option?.let { id -> archive?.manifest?.themes?.firstOrNull { it.id == id }?.label ?: id }
             ?: LottieBundle.message("action.theme.none")
         override fun visible() = archive?.manifest?.themes?.isNotEmpty() == true
-        override fun select(option: String?) {
-            themeId = option
-            browser?.call("setTheme", option)
-            // the palette follows the theme
-            scheduleUpdate(0)
-        }
+        override fun select(option: String?) = selectTheme(option)
     }
 
     private inner class StateMachineAction : ChoiceAction<String?>(LottieBundle.message("action.state.machine")) {
@@ -1071,6 +1082,25 @@ class LottiePreviewPanel(
         shownMachine = id?.let { archive.stateMachineText(it) }?.let(StateMachine::parse)
         stateMachinePanel.showDefinition(id, shownMachine)
         updateCode()
+    }
+
+    /** The *Themes* tab of `.lottie` files, before *Code*. */
+    private fun updateThemesTab() {
+        val archive = archive ?: return
+        if (sideTabs.indexOfComponent(themesPanel) < 0) {
+            sideTabs.insertTab(LottieBundle.message("themes.tab"), null, themesPanel, null, sideTabs.indexOfComponent(codePanel).coerceAtLeast(0))
+        }
+        themesPanel.show(archive, themeId, file.isWritable)
+    }
+
+    /** Shows theme [id] (null: none) in the preview, as the toolbar's theme picker does. */
+    private fun selectTheme(id: String?) {
+        if (id == themeId) return
+        themeId = id
+        browser?.call("setTheme", id)
+        // the palette follows the theme
+        scheduleUpdate(0)
+        updateToolbars()
     }
 
     // ---- recolor ------------------------------------------------------------------------------------------------------
