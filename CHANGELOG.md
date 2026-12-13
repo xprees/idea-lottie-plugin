@@ -4,6 +4,8 @@
 
 ### Added
 
+- *Export Animation…* in the preview toolbar: a frame as PNG, or the animation or a marker's segment as GIF or WebM, with
+  size, frame rate, background and the selected theme
 - A *Themes* tab for dotLottie 2.0 files: show, add, duplicate, rename and delete themes, and change or remove their rules
   (keyframed colors keep their animation), each as one undoable change
 - `.lottie` diffs as text in Git and other VCS diffs, Local History and Compare Files: manifest, animations, state machines and

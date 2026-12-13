@@ -875,6 +875,7 @@ class LottiePreviewPanel(
         }
         add(CodeToggleAction())
         add(cz.xprees.lottie.actions.OptimizeLottieAction())
+        add(ExportAction())
     }
 
     private abstract inner class PreviewAction(text: String, icon: javax.swing.Icon?) : DumbAwareAction(text, null, icon) {
@@ -1028,6 +1029,48 @@ class LottiePreviewPanel(
             browser?.call("selectAnimation", option)
             // palette and info follow the selected animation
             scheduleUpdate(0)
+        }
+    }
+
+    /** Saves a frame as PNG, or the animation or a marker as an animated GIF or a WebM video. */
+    private inner class ExportAction : DumbAwareAction(
+        LottieBundle.messagePointer("action.export.text"),
+        LottieBundle.messagePointer("action.export.description"),
+        AllIcons.ToolbarDecorator.Export,
+    ) {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabled = info != null && data != null && cz.xprees.lottie.preview.FrameRenderer.isAvailable()
+        }
+
+        override fun actionPerformed(e: AnActionEvent) {
+            val info = info ?: return
+            val bytes = data ?: return
+            val dialog = cz.xprees.lottie.export.ExportDialog(this@LottiePreviewPanel, info, info.inPoint + frame, themeId.takeIf { !isJson })
+            if (!dialog.showAndGet()) return
+            val settings = dialog.settings
+            val extension = settings.format.extension
+            val descriptor = com.intellij.openapi.fileChooser.FileSaverDescriptor(LottieBundle.message("export.save.title", extension.uppercase()), "", extension)
+            val base = file.nameWithoutExtension + (if (settings.format == cz.xprees.lottie.export.ExportFormat.PNG) "-${settings.frame.toLong()}" else "")
+            val target = com.intellij.openapi.fileChooser.FileChooserFactory.getInstance().createSaveFileDialog(descriptor, project)
+                .save(file.parent, "$base.$extension")?.file ?: return
+            val json = isJson
+            val animation = animationId
+            com.intellij.openapi.progress.ProgressManager.getInstance().run(object : com.intellij.openapi.progress.Task.Backgroundable(
+                project, LottieBundle.message("export.progress", target.name), true,
+            ) {
+                override fun run(indicator: com.intellij.openapi.progress.ProgressIndicator) {
+                    indicator.isIndeterminate = true
+                    val result = cz.xprees.lottie.export.AnimationExport.export(bytes, json, animation, info, settings)
+                    target.writeBytes(result)
+                    com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshIoFiles(listOf(target))
+                    cz.xprees.lottie.actions.LottieNotifications.info(project, LottieBundle.message("export.done", target.name, StringUtil.formatFileSize(result.size.toLong())))
+                }
+
+                override fun onThrowable(error: Throwable) {
+                    cz.xprees.lottie.actions.LottieNotifications.error(project, LottieBundle.message("export.failed", error.message ?: error.toString()))
+                }
+            })
         }
     }
 

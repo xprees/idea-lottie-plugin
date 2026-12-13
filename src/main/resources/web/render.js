@@ -35,6 +35,10 @@ async function run(config) {
   });
   try {
     const last = Math.max(0, player.totalFrames - 1);
+    if (config.video) {
+      send({ type: 'video', data: await record(player, canvas, config, last) });
+      return;
+    }
     const images = [];
     for (const frame of config.frames) {
       const rendered = new Promise((resolve) => {
@@ -50,6 +54,42 @@ async function run(config) {
   } finally {
     player.destroy();
   }
+}
+
+/** Renders the frames one by one into a WebM video (the browser's MediaRecorder), paced at the frame rate. */
+async function record(player, canvas, config, last) {
+  const fps = config.video.fps;
+  const stream = canvas.captureStream(0);
+  const track = stream.getVideoTracks()[0];
+  const type = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+  if (!type) throw new Error('This IDE runtime cannot encode WebM video');
+  const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: config.video.bitrate || 8000000 });
+  const chunks = [];
+  recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
+  recorder.start();
+  const started = performance.now();
+  for (let i = 0; i < config.frames.length; i++) {
+    const rendered = new Promise((resolve) => {
+      const timer = setTimeout(resolve, 1500);
+      const handler = () => { clearTimeout(timer); player.removeEventListener('render', handler); resolve(); };
+      player.addEventListener('render', handler);
+    });
+    player.setFrame(Math.min(Math.max(0, config.frames[i]), last));
+    await rendered;
+    // keep real time: frame i is shown at i / fps
+    const wait = started + (i * 1000) / fps - performance.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    track.requestFrame();
+  }
+  await new Promise((r) => setTimeout(r, 1000 / fps));
+  recorder.stop();
+  await stopped;
+  const blob = new Blob(chunks, { type: 'video/webm' });
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return 'data:video/webm;base64,' + btoa(binary);
 }
 
 window.lottiePreview = {
