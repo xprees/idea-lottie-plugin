@@ -4,6 +4,9 @@
 
 ### Added
 
+- A *Lottie preview* viewer in diffs of Lottie JSON and `.lottie` files (Git and other VCS diffs, Local History, Compare
+  Files): both versions play in sync side by side, as the pixels that differ, or one over the other, with a timeline lane that
+  marks the frames that differ. It is in the diff's own viewer switcher next to the text viewers
 - A *Slots* tab: the slots of the animation with their default values; change colors, numbers, vectors and text, or embed
   another image, each as one undoable change
 - A *Graph* view in the State machine tab: states, transitions with their guards and the global state, following the running
