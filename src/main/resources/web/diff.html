@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- The Lottie diff viewer: both versions of an animation, played in sync. Served by the plugin like the preview: no network
+       access, no inline scripts. -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; font-src 'self' data:">
+  <title>Lottie diff</title>
+  <link rel="stylesheet" href="diff.css">
+</head>
+<body>
+<div id="stage" class="mode-side">
+  <div class="pane side" id="pane-0">
+    <div class="title"></div>
+    <div class="box checker"><canvas></canvas><div class="note" hidden></div></div>
+  </div>
+  <div class="pane side" id="pane-1">
+    <div class="title"></div>
+    <div class="box checker"><canvas></canvas><div class="note" hidden></div></div>
+  </div>
+  <div class="pane mix" id="pane-mix">
+    <div class="title"></div>
+    <div class="box checker"><canvas></canvas></div>
+  </div>
+</div>
+<script type="module" src="diff.js"></script>
+</body>
+</html>
