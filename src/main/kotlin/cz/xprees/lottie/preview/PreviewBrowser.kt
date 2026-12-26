@@ -30,7 +30,8 @@ import javax.swing.JComponent
  *
  * [page] is the page to load (`web/…`); `data/<name>` requests are answered by [dataProvider] with the name. An [offscreen] browser
  * is created at once and works without being shown (the frame comparison of the optimizer); its messages are delivered even while
- * a modal dialog is open.
+ * a modal dialog is open, and so are those of a browser created with [anyModality] (one shown in a dialog of its own, like a diff
+ * window, whose handler touches only its own components).
  */
 internal class PreviewBrowser(
     parent: Disposable,
@@ -39,6 +40,7 @@ internal class PreviewBrowser(
     private val onMessage: (Map<String, Any?>) -> Unit,
     private val page: String = "web/preview.html",
     private val offscreen: Boolean = false,
+    private val anyModality: Boolean = offscreen,
 ) : Disposable {
 
     private val browser = JBCefBrowser.createBuilder()
@@ -60,7 +62,7 @@ internal class PreviewBrowser(
             val message = MiniJson.parseOrNull(json) as? Map<*, *>
             if (message != null) {
                 @Suppress("UNCHECKED_CAST")
-                val modality = if (offscreen) ModalityState.any() else ModalityState.defaultModalityState()
+                val modality = if (anyModality) ModalityState.any() else ModalityState.defaultModalityState()
                 ApplicationManager.getApplication().invokeLater({ if (!disposed) handle(message as Map<String, Any?>) }, modality, { disposed })
             }
             null

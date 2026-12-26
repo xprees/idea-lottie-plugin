@@ -107,12 +107,24 @@ internal class Timeline(private val callbacks: Callbacks) {
             refresh()
         }
 
+    /**
+     * The share (0..1) of pixels that differ between two versions at [changesSamples] frames spread evenly over 0..[lastFrame], in
+     * order; fewer values than samples while they are still being computed. Null hides the lane (the Lottie diff shows it).
+     */
+    var changes: List<Double>? = null
+        set(value) {
+            field = value
+            refresh()
+        }
+    var changesSamples = 0
+
     private val showMarkersLane get() = markers.isNotEmpty() || editableMarkers
+    private val showChangesLane get() = changes != null
 
     private val rulerHeight get() = JBUI.scale(22)
     private val rowHeight get() = JBUI.scale(18)
     private val maxVisibleRows = 6
-    private val labelWidth get() = if (showMarkersLane || (showLayers && layers.isNotEmpty())) JBUI.scale(120) else JBUI.scale(8)
+    private val labelWidth get() = if (showMarkersLane || showChangesLane || (showLayers && layers.isNotEmpty())) JBUI.scale(120) else JBUI.scale(8)
     private val rightPadding get() = JBUI.scale(10)
     private var hoverX: Int? = null
 
@@ -148,6 +160,9 @@ internal class Timeline(private val callbacks: Callbacks) {
     private fun formatFrame(frame: Double) = if (frame == Math.rint(frame)) frame.toLong().toString() else String.format(Locale.ROOT, "%.2f", frame)
 
     private val playheadColor = JBColor(Color(0x3574F0), Color(0x548AF7))
+    private val changedColor = JBColor(Color(0xE5266E), Color(0xF2558B))
+    private val sameColor = JBColor(Color(0, 0, 0, 30), Color(255, 255, 255, 30))
+    private val pendingColor = JBColor(Color(0, 0, 0, 12), Color(255, 255, 255, 12))
     private val markerColors = listOf(Color(0x2FA36B), Color(0xE08A00), Color(0x9C5FD6), Color(0xD9435E), Color(0x2B8FD6))
 
     /** Mouse handling shared by the ruler and the layer lanes. */
@@ -259,7 +274,29 @@ internal class Timeline(private val callbacks: Callbacks) {
 
     /** The frame ruler with tick labels, the markers lane and the playhead handle. */
     private inner class RulerView : TimelineView() {
-        override fun getPreferredSize() = Dimension(JBUI.scale(200), rulerHeight + if (showMarkersLane) rowHeight else 0)
+        override fun getPreferredSize() =
+            Dimension(JBUI.scale(200), rulerHeight + (if (showMarkersLane) rowHeight else 0) + (if (showChangesLane) rowHeight else 0))
+
+        private val changesTop get() = rulerHeight + if (showMarkersLane) rowHeight else 0
+
+        /** The sample of the changes lane at [x], with its frame. */
+        private fun changeAt(x: Int): Pair<Int, Double>? {
+            val n = changesSamples
+            if (n <= 0 || lastFrame <= 0) return null
+            val f = scale(width).frame(x, exact = true)
+            val i = if (n == 1) 0 else Math.round(f / lastFrame * (n - 1)).toInt().coerceIn(0, n - 1)
+            return i to if (n == 1) 0.0 else i * lastFrame / (n - 1)
+        }
+
+        override fun getToolTipText(event: MouseEvent): String? {
+            val values = changes
+            if (values != null && event.x >= labelWidth && event.y in changesTop until changesTop + rowHeight) {
+                val (i, f) = changeAt(event.x) ?: return null
+                val share = values.getOrNull(i) ?: return LottieBundle.message("timeline.changes.pending")
+                return LottieBundle.message("timeline.changes.tooltip", formatFrame(Math.round(f).toDouble()), String.format(Locale.ROOT, "%.1f", share * 100))
+            }
+            return super.getToolTipText(event)
+        }
 
         /** The marker being resized by dragging one of its edges, with its draft range. */
         private var resizing: Marker? = null
@@ -447,6 +484,30 @@ internal class Timeline(private val callbacks: Callbacks) {
                             g2.drawString(m.label, x1 + JBUI.scale(5), baseline)
                         }
                         g2.clip = clip
+                    }
+                }
+
+                // changes lane: one bar per compared frame, stronger the more pixels differ
+                changes?.let { values ->
+                    val top = changesTop
+                    g2.color = muted
+                    g2.drawString(LottieBundle.message("timeline.changes"), JBUI.scale(8), top + (rowHeight + fm.ascent - fm.descent) / 2)
+                    val n = changesSamples
+                    if (n > 0 && lastFrame >= 0) {
+                        val step = if (n == 1) lastFrame.coerceAtLeast(1.0) else lastFrame / (n - 1)
+                        for (i in 0 until n) {
+                            val f = if (n == 1) 0.0 else i * step
+                            val x1 = s.x((f - step / 2).coerceAtLeast(0.0))
+                            val x2 = maxOf(s.x((f + step / 2).coerceAtMost(lastFrame)), x1 + 1)
+                            val share = values.getOrNull(i)
+                            g2.color = when {
+                                share == null -> pendingColor
+                                share <= 0.0 -> sameColor
+                                else -> Color(changedColor.red, changedColor.green, changedColor.blue, (90 + 165 * minOf(1.0, share * 20)).toInt())
+                            }
+                            val inset = if (share != null && share > 0.0) JBUI.scale(2) else (rowHeight / 2 - JBUI.scale(2)).coerceAtLeast(JBUI.scale(2))
+                            g2.fillRect(x1, top + inset, x2 - x1, rowHeight - 2 * inset)
+                        }
                     }
                 }
 
