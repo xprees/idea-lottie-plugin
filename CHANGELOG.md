@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2026.3.17] - 2026-12-29
+
 ### Added
 
 - A *Lottie preview* viewer in diffs of Lottie JSON and `.lottie` files (Git and other VCS diffs, Local History, Compare
@@ -172,7 +174,8 @@
 - Works in IntelliJ-based IDEs from 2026.1 on, including IntelliJ IDEA, WebStorm and Rider (actions in the Solution Explorer); the
   preview needs the IDE's embedded browser (JCEF), and without it the editors keep working with a notice
 
-[Unreleased]: https://github.com/xprees/idea-lottie-plugin/compare/2026.3.11...HEAD
+[Unreleased]: https://github.com/xprees/idea-lottie-plugin/compare/2026.3.17...HEAD
+[2026.3.17]: https://github.com/xprees/idea-lottie-plugin/compare/2026.3.11...2026.3.17
 [2026.3.11]: https://github.com/xprees/idea-lottie-plugin/compare/2026.3.9...2026.3.11
 [2026.3.9]: https://github.com/xprees/idea-lottie-plugin/compare/2026.3.8...2026.3.9
 [2026.3.8]: https://github.com/xprees/idea-lottie-plugin/compare/2026.3.7...2026.3.8
